@@ -10,6 +10,7 @@ import {
   generateOtpController,
   validateOtpController,
   verifyEmailController,
+  verifyEmailLinkController,
   googleLoginController,
   googleCallbackController,
   linkedinLoginController,
@@ -21,11 +22,13 @@ const router = Router();
 router.post("/register", register);
 router.post("/login", login);
 router.post("/refresh-token", refreshAccessToken);
+router.post("/refresh", refreshAccessToken);
 router.post("/logout", logout);
 router.post("/forgot-password", forgotPasswordController);
 router.post("/reset-password", resetPasswordController);
 router.post("/generate-otp", generateOtpController);
 router.post("/validate-otp", validateOtpController);
+router.get("/verify-email", verifyEmailLinkController);
 router.post("/verify-email", verifyEmailController);
 router.get("/google", googleLoginController);
 router.get("/google/callback", googleCallbackController);

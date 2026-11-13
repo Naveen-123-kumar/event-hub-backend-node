@@ -75,7 +75,9 @@ const userSchema = new Schema<IUser>(
 
     password: {
       type: String,
-      required: true,
+      required: function (this: { authProvider?: string }) {
+        return !this.authProvider || this.authProvider === "local";
+      },
       minlength: 8,
     },
 
@@ -174,5 +176,30 @@ export const RefreshToken = mongoose.model<IRefreshToken>(
 export const PasswordResetToken = mongoose.model<IPasswordResetToken>(
   "PasswordResetToken",
   passwordResetTokenSchema,
+);
+const emailVerificationTokenSchema = new Schema<IPasswordResetToken>(
+  {
+    userId: {
+      type: Schema.Types.ObjectId,
+      ref: "User",
+      required: true,
+    },
+    token: {
+      type: String,
+      required: true,
+      unique: true,
+    },
+    expiresAt: {
+      type: Date,
+      required: true,
+      index: true,
+    },
+  },
+  { timestamps: true },
+);
+
+export const EmailVerificationToken = mongoose.model<IPasswordResetToken>(
+  "EmailVerificationToken",
+  emailVerificationTokenSchema,
 );
 export const User = mongoose.model<IUser>("User", userSchema);

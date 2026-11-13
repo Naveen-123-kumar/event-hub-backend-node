@@ -28,6 +28,13 @@ router.get(
 );
 
 router.get(
+  "/",
+  authenticate,
+  authorize(Permission.BOOKING_VIEW_OWN),
+  getMyBookingsController,
+);
+
+router.get(
   "/:bookingId",
   authenticate,
   authorize(Permission.BOOKING_VIEW_OWN),
@@ -35,6 +42,13 @@ router.get(
 );
 
 router.patch(
+  "/:bookingId/cancel",
+  authenticate,
+  authorize(Permission.BOOKING_CANCEL_OWN),
+  cancelBookingController,
+);
+
+router.post(
   "/:bookingId/cancel",
   authenticate,
   authorize(Permission.BOOKING_CANCEL_OWN),

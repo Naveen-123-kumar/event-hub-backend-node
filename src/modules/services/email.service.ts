@@ -12,15 +12,32 @@ const transporter = nodemailer.createTransport({
   },
 });
 
+async function deliverMail(options: {
+  to: string;
+  subject: string;
+  html: string;
+}): Promise<void> {
+  if (!env.emailHost || !env.emailUser) {
+    console.warn(
+      `[email] SMTP is not configured. Would send "${options.subject}" to ${options.to}`,
+    );
+    return;
+  }
+
+  await transporter.sendMail({
+    from: env.emailFrom || env.emailUser,
+    to: options.to,
+    subject: options.subject,
+    html: options.html,
+  });
+}
+
 export const sendPasswordResetEmail = async (
   email: string,
   resetUrl: string,
 ): Promise<void> => {
-  await transporter.sendMail({
-    from: env.emailFrom,
-
+  await deliverMail({
     to: email,
-
     subject: "Reset your EventHub password",
 
     html: `
@@ -64,12 +81,36 @@ export const sendPasswordResetEmail = async (
   });
 };
 
+export const sendEmailVerificationLink = async (
+  email: string,
+  verifyUrl: string,
+): Promise<void> => {
+  await deliverMail({
+    to: email,
+    subject: "Verify your EventHub email",
+    html: `
+      <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
+        <h2>Verify your EventHub email</h2>
+        <p>Thanks for registering. Click the button below to verify this address.</p>
+        <p>
+          <a
+            href="${verifyUrl}"
+            style="display:inline-block;padding:12px 20px;background-color:#000;color:#fff;text-decoration:none;border-radius:5px;"
+          >
+            Verify email
+          </a>
+        </p>
+        <p>This link expires in 24 hours. If you did not create an EventHub account, ignore this email.</p>
+      </div>
+    `,
+  });
+};
+
 export const sendVerificationOtpEmail = async (
   email: string,
   otp: string,
 ): Promise<void> => {
-  await transporter.sendMail({
-    from: env.emailFrom,
+  await deliverMail({
     to: email,
     subject: "Verify your EventHub email",
     html: `

@@ -26,10 +26,56 @@ export const createEvent = async (
 
   return event;
 };
-export const getEvents = async (organizationId?: string) => {
-  const filter = organizationId ? { organizationId } : {};
+export interface ListEventsQuery {
+  organizationId?: string;
+  publishedOnly?: boolean;
+  q?: string;
+  city?: string;
+  page?: number;
+  limit?: number;
+  sort?: string;
+}
 
-  return Event.find(filter).sort({ startDate: 1 }).lean();
+export const getEvents = async (query: ListEventsQuery = {}) => {
+  const page = Math.max(1, query.page ?? 1);
+  const limit = Math.min(50, Math.max(1, query.limit ?? 9));
+  const filter: Record<string, unknown> = {};
+
+  if (query.publishedOnly) {
+    filter.status = EventStatus.PUBLISHED;
+  }
+  if (query.organizationId) {
+    filter.organizationId = query.organizationId;
+  }
+  if (query.city) {
+    filter.city = new RegExp(query.city, "i");
+  }
+  if (query.q?.trim()) {
+    const term = new RegExp(query.q.trim(), "i");
+    filter.$or = [{ title: term }, { venue: term }, { city: term }];
+  }
+
+  const sort: Record<string, 1 | -1> =
+    query.sort === "title" ? { title: 1 } : { startDate: 1 };
+
+  const [data, total] = await Promise.all([
+    Event.find(filter)
+      .sort(sort)
+      .skip((page - 1) * limit)
+      .limit(limit)
+      .lean(),
+    Event.countDocuments(filter),
+  ]);
+
+  return {
+    data,
+    pagination: {
+      page,
+      limit,
+      total,
+      pages: Math.max(1, Math.ceil(total / limit) || 1),
+    },
+  };
 };
 
 export const getEventById = async (

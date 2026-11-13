@@ -34,14 +34,19 @@ export const validateOtpSchema = z.object({
     .regex(/^\d+$/, "OTP must contain only numbers"),
 });
 
-export const verifyEmailSchema = z.object({
-  email: z.string().email("Invalid email address"),
-
-  otp: z
-    .string()
-    .length(6, "OTP must be 6 digits")
-    .regex(/^\d+$/, "OTP must contain only numbers"),
-});
+export const verifyEmailSchema = z
+  .object({
+    token: z.string().min(1).optional(),
+    email: z.string().email("Invalid email address").optional(),
+    otp: z
+      .string()
+      .length(6, "OTP must be 6 digits")
+      .regex(/^\d+$/, "OTP must contain only numbers")
+      .optional(),
+  })
+  .refine((data) => Boolean(data.token) || Boolean(data.email && data.otp), {
+    message: "Provide a verification token or email and OTP",
+  });
 
 export type RegisterInput = z.infer<typeof registerSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;

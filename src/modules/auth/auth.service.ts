@@ -1,6 +1,6 @@
 import bcrypt from "bcrypt";
 import crypto from "crypto";
-import { User, PasswordResetToken, Otp } from "./auth.model";
+import { User, PasswordResetToken, Otp, EmailVerificationToken, RefreshToken } from "./auth.model";
 import {
   RegisterInput,
   LoginInput,
@@ -10,14 +10,18 @@ import {
   ValidateOtpInput,
   VerifyEmailInput,
 } from "./auth.validation";
-import { RefreshToken } from "./auth.model";
 import { generateAccessToken, generateRefreshToken } from "../../utils/jwt";
 import {
   sendPasswordResetEmail,
   sendVerificationOtpEmail,
+  sendEmailVerificationLink,
 } from "../services/email.service";
 import { env } from "../../config/env";
 import { UserRole } from "./auth.types";
+
+function hashToken(raw: string) {
+  return crypto.createHash("sha256").update(raw).digest("hex");
+}
 
 export const registerUser = async (data: RegisterInput) => {
   const { email, password } = data;
@@ -36,6 +40,12 @@ export const registerUser = async (data: RegisterInput) => {
     role: UserRole.CUSTOMER,
   });
 
+  try {
+    await sendEmailVerificationForUser(user._id.toString(), user.email);
+  } catch (error) {
+    console.error("Verification email failed", error);
+  }
+
   return {
     id: user._id,
     email: user.email,
@@ -43,6 +53,20 @@ export const registerUser = async (data: RegisterInput) => {
     isEmailVerified: user.isEmailVerified,
     createdAt: user.createdAt,
   };
+};
+
+export const sendEmailVerificationForUser = async (userId: string, email: string) => {
+  await EmailVerificationToken.deleteMany({ userId });
+  const rawToken = crypto.randomBytes(32).toString("hex");
+  await EmailVerificationToken.create({
+    userId,
+    token: hashToken(rawToken),
+    expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+  });
+  const verifyUrl = `${env.frontendUrl}/verify-email?token=${rawToken}`;
+  console.log("VERIFY EMAIL URL:", verifyUrl);
+  await sendEmailVerificationLink(email, verifyUrl);
+  return verifyUrl;
 };
 
 export const loginUser = async (data: LoginInput) => {
@@ -95,24 +119,15 @@ export const forgotPassword = async (
   });
 
   if (!user) {
-    throw new Error("User not found");
+    return;
   }
 
-  // Delete previous reset tokens
   await PasswordResetToken.deleteMany({
     userId: user._id,
   });
 
-  // Generate a NEW password-reset token
   const resetToken = crypto.randomBytes(32).toString("hex");
-
-  // Hash token before storing it
-  const hashedToken = crypto
-    .createHash("sha256")
-    .update(resetToken)
-    .digest("hex");
-
-  // Token valid for 15 minutes
+  const hashedToken = hashToken(resetToken);
   const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
 
   await PasswordResetToken.create({
@@ -121,12 +136,8 @@ export const forgotPassword = async (
     expiresAt,
   });
 
-  // IMPORTANT:
-  // Send RAW token in email
   const resetUrl = `${env.frontendUrl}/reset-password?token=${resetToken}`;
-
   console.log("RESET URL:", resetUrl);
-
   await sendPasswordResetEmail(user.email, resetUrl);
 };
 
@@ -267,8 +278,42 @@ export const validateOtp = async (data: ValidateOtpInput) => {
   };
 };
 
+export const verifyEmailByToken = async (token: string) => {
+  const hashedToken = hashToken(token);
+  const stored = await EmailVerificationToken.findOne({ token: hashedToken });
+  if (!stored) {
+    throw new Error("Invalid or expired verification link");
+  }
+  if (stored.expiresAt < new Date()) {
+    await EmailVerificationToken.deleteOne({ _id: stored._id });
+    throw new Error("Verification link has expired");
+  }
+
+  const user = await User.findById(stored.userId);
+  if (!user) {
+    throw new Error("User not found");
+  }
+
+  user.isEmailVerified = true;
+  await user.save();
+  await EmailVerificationToken.deleteOne({ _id: stored._id });
+
+  return {
+    userId: user._id,
+    email: user.email,
+    isEmailVerified: true,
+  };
+};
+
 export const verifyEmail = async (data: VerifyEmailInput) => {
+  if (data.token) {
+    return verifyEmailByToken(data.token);
+  }
+
   const { email, otp } = data;
+  if (!email || !otp) {
+    throw new Error("Provide a verification token or email and OTP");
+  }
 
   const user = await User.findOne({ email });
 
@@ -337,4 +382,50 @@ export const verifyEmail = async (data: VerifyEmailInput) => {
     email: user.email,
     isEmailVerified: user.isEmailVerified,
   };
+};
+
+export const completeSocialLogin = async (input: {
+  email: string;
+  provider: "google" | "linkedin";
+  providerId: string;
+}) => {
+  const email = input.email.toLowerCase().trim();
+  let user = await User.findOne({ email });
+
+  if (!user) {
+    const placeholderPassword = await bcrypt.hash(
+      crypto.randomBytes(32).toString("hex"),
+      12,
+    );
+    user = await User.create({
+      email,
+      password: placeholderPassword,
+      isEmailVerified: true,
+      authProvider: input.provider,
+      providerId: input.providerId,
+      role: UserRole.CUSTOMER,
+    });
+  } else {
+    if (!user.providerId) {
+      user.providerId = input.providerId;
+      user.authProvider = input.provider;
+    }
+    user.isEmailVerified = true;
+    await user.save();
+  }
+
+  const accessToken = generateAccessToken({
+    userId: user._id.toString(),
+    role: user.role,
+    organizationId: user.organizationId?.toString(),
+  });
+  const refreshToken = generateRefreshToken(user._id.toString());
+
+  await RefreshToken.create({
+    userId: user._id,
+    token: refreshToken,
+    expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+  });
+
+  return { accessToken, refreshToken, email: user.email };
 };

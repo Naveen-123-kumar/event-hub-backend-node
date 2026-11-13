@@ -5,6 +5,7 @@ import userRoutes from "../modules/users/user.routes";
 import eventRoutes from "../modules/events/event.routes";
 import ticketRoutes from "../tickets/ticket.routes";
 import bookingRoutes from "../bookings/booking.routes";
+import paymentRoutes from "../payments/payment.routes";
 
 const router = Router();
 
@@ -14,12 +15,13 @@ router.get("/health", (_req, res) => {
     message: "Server is healthy",
   });
 });
-//Auth
+
 router.use("/auth", authRoutes);
 router.use("/organizations", organizationRoutes);
 router.use("/users", userRoutes);
-router.use("/api/events", eventRoutes);
-router.use("/api/tickets", ticketRoutes);
-router.use("/api/bookings", bookingRoutes);
+router.use("/events", eventRoutes);
+router.use("/tickets", ticketRoutes);
+router.use("/bookings", bookingRoutes);
+router.use("/payments", paymentRoutes);
 
 export default router;

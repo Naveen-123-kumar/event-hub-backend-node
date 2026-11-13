@@ -19,11 +19,15 @@ export const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     Permission.EVENT_DELETE,
     Permission.EVENT_PUBLISH,
 
+    Permission.TICKET_VIEW,
+
     Permission.REGISTRATION_VIEW,
 
     Permission.BOOKING_VIEW_OWN,
     Permission.BOOKING_CREATE,
     Permission.BOOKING_CANCEL_OWN,
+
+    Permission.PAYMENT_VIEW,
 
     Permission.REPORT_PLATFORM_VIEW,
     Permission.REPORT_ORGANIZATION_VIEW,
@@ -44,6 +48,11 @@ export const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     Permission.EVENT_DELETE,
     Permission.EVENT_PUBLISH,
 
+    Permission.TICKET_CREATE,
+    Permission.TICKET_VIEW,
+    Permission.TICKET_UPDATE,
+    Permission.TICKET_DELETE,
+
     Permission.REGISTRATION_VIEW,
 
     Permission.BOOKING_VIEW_OWN,
@@ -62,18 +71,27 @@ export const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     Permission.EVENT_UPDATE,
     Permission.EVENT_PUBLISH,
 
+    Permission.TICKET_CREATE,
+    Permission.TICKET_VIEW,
+    Permission.TICKET_UPDATE,
+    Permission.TICKET_DELETE,
+
     Permission.REGISTRATION_VIEW,
   ],
 
   [UserRole.CUSTOMER]: [
     Permission.EVENT_VIEW,
+    Permission.TICKET_VIEW,
     Permission.BOOKING_CREATE,
     Permission.BOOKING_VIEW_OWN,
     Permission.BOOKING_CANCEL_OWN,
+    Permission.PAYMENT_CREATE,
+    Permission.PAYMENT_VIEW_OWN,
   ],
 
   [UserRole.SUPPORT_AGENT]: [
     Permission.EVENT_VIEW,
+    Permission.TICKET_VIEW,
 
     Permission.BOOKING_VIEW_OWN,
 

@@ -198,6 +198,29 @@ export const updateUserStatusController = async (
   }
 };
 
+export const deleteOwnAccountController = async (req: Request, res: Response) => {
+  try {
+    if (!req.user) {
+      return res.status(401).json({
+        success: false,
+        message: "Authentication required",
+      });
+    }
+
+    await deleteUser(req.user.id);
+
+    return res.status(200).json({
+      success: true,
+      message: "Account deleted successfully",
+    });
+  } catch (error) {
+    return res.status(400).json({
+      success: false,
+      message: error instanceof Error ? error.message : "Failed to delete account",
+    });
+  }
+};
+
 export const deleteUserController = async (req: Request, res: Response) => {
   try {
     if (!req.user) {

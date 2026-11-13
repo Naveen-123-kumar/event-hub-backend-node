@@ -20,10 +20,10 @@ export const env = {
   // Google
   googleClientId: process.env.GOOGLE_CLIENT_ID || "",
   googleClientSecret: process.env.GOOGLE_CLIENT_SECRET || "",
-  googleCallbackUrl: process.env.GOOGLE_CALLBACK_URL || "",
+  googleCallbackUrl: (process.env.GOOGLE_CALLBACK_URL || "").replace(/^["']|["']$/g, ""),
 
   // LinkedIn
   linkedinClientId: process.env.LINKEDIN_CLIENT_ID || "",
   linkedinClientSecret: process.env.LINKEDIN_CLIENT_SECRET || "",
-  linkedinCallbackUrl: process.env.LINKEDIN_CALLBACK_URL || "",
+  linkedinCallbackUrl: (process.env.LINKEDIN_CALLBACK_URL || "").replace(/^["']|["']$/g, ""),
 };

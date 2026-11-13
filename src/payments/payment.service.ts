@@ -1,17 +1,19 @@
 import razorpay from "../integrations/razorpay/razorpay.client";
 import { Payment } from "./payment.model";
-import { PaymentStatus } from "./payment.types";
+import { PaymentMethod, PaymentStatus } from "./payment.types";
 
 interface CreatePaymentInput {
   bookingId: string;
   amount: number;
   currency?: string;
+  paymentMethod?: PaymentMethod;
 }
 
 export const createPaymentOrder = async ({
   bookingId,
   amount,
   currency = "INR",
+  paymentMethod,
 }: CreatePaymentInput) => {
   const existingPayment = await Payment.findOne({
     where: {
@@ -21,11 +23,16 @@ export const createPaymentOrder = async ({
   });
 
   if (existingPayment) {
+    if (paymentMethod && !existingPayment.paymentMethod) {
+      existingPayment.paymentMethod = paymentMethod;
+      await existingPayment.save();
+    }
     return {
       paymentId: existingPayment.id,
       razorpayOrderId: existingPayment.razorpayOrderId,
       amount: existingPayment.amount,
       currency: existingPayment.currency,
+      paymentMethod: existingPayment.paymentMethod,
     };
   }
 
@@ -41,6 +48,7 @@ export const createPaymentOrder = async ({
     amount,
     currency,
     status: PaymentStatus.CREATED,
+    paymentMethod: paymentMethod ?? null,
   });
 
   return {
@@ -49,5 +57,6 @@ export const createPaymentOrder = async ({
     amount: razorpayOrder.amount,
     currency: razorpayOrder.currency,
     keyId: process.env.RAZORPAY_KEY_ID,
+    paymentMethod: payment.paymentMethod,
   };
 };

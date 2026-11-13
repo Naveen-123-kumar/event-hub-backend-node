@@ -17,6 +17,8 @@ import {
   generateOtp,
   validateOtp,
   verifyEmail,
+  verifyEmailByToken,
+  completeSocialLogin,
 } from "./auth.service";
 
 import {
@@ -26,13 +28,11 @@ import {
 } from "./linkedin.service";
 
 import jwt from "jsonwebtoken";
-import { RefreshToken } from "./auth.model";
+import { RefreshToken, User } from "./auth.model";
 import { google } from "googleapis";
 import { env } from "../../config/env";
-import { User } from "./auth.model";
 import { generateAccessToken } from "../../utils/jwt";
 import { getGoogleAuthUrl } from "./google.service";
-import { UserRole } from "./auth.types";
 
 //Registration
 export const register = async (req: Request, res: Response): Promise<void> => {
@@ -43,7 +43,7 @@ export const register = async (req: Request, res: Response): Promise<void> => {
 
     res.status(201).json({
       success: true,
-      message: "User registered successfully",
+      message: "User registered successfully. Check your email and click the verification link.",
       data: user,
     });
   } catch (error) {
@@ -325,6 +325,21 @@ export const validateOtpController = async (
   }
 };
 
+export const verifyEmailLinkController = async (req: Request, res: Response): Promise<void> => {
+  const token = typeof req.query.token === "string" ? req.query.token : "";
+  const login = `${env.frontendUrl}/login`;
+  if (!token) {
+    res.redirect(`${env.frontendUrl}/verify-email?error=missing`);
+    return;
+  }
+  try {
+    await verifyEmailByToken(token);
+    res.redirect(`${login}?verified=1`);
+  } catch {
+    res.redirect(`${env.frontendUrl}/verify-email?error=invalid`);
+  }
+};
+
 //Email verification
 export const verifyEmailController = async (
   req: Request,
@@ -357,21 +372,45 @@ export const verifyEmailController = async (
   }
 };
 
+function oauthFrontendRedirect(
+  res: Response,
+  tokens: { accessToken: string; refreshToken: string },
+) {
+  const url = new URL("/oauth-success", env.frontendUrl);
+  url.searchParams.set("token", tokens.accessToken);
+  url.searchParams.set("refresh", tokens.refreshToken);
+  return res.redirect(url.toString());
+}
+
+function oauthErrorRedirect(res: Response, message: string) {
+  const url = new URL("/login", env.frontendUrl);
+  url.searchParams.set("error", message);
+  return res.redirect(url.toString());
+}
+
 //Google Auth 2.0
 export const googleLoginController = (_req: Request, res: Response) => {
-  const authUrl = getGoogleAuthUrl();
-  return res.redirect(authUrl);
+  try {
+    const authUrl = getGoogleAuthUrl();
+    return res.redirect(authUrl);
+  } catch (error) {
+    return oauthErrorRedirect(
+      res,
+      error instanceof Error ? error.message : "Google OAuth is not configured",
+    );
+  }
 };
 
 export const googleCallbackController = async (req: Request, res: Response) => {
   try {
+    if (typeof req.query.error === "string") {
+      return oauthErrorRedirect(res, req.query.error);
+    }
+
     const { code } = req.query;
 
     if (!code || typeof code !== "string") {
-      return res.status(400).json({
-        success: false,
-        message: "Google authorization code is missing",
-      });
+      return oauthErrorRedirect(res, "Google authorization code is missing");
     }
 
     const oauth2Client = new google.auth.OAuth2(
@@ -391,65 +430,33 @@ export const googleCallbackController = async (req: Request, res: Response) => {
 
     const { data } = await oauth2.userinfo.get();
 
-    if (!data.email) {
-      return res.status(400).json({
-        success: false,
-        message: "Google email not available",
-      });
+    if (!data.email || !data.id) {
+      return oauthErrorRedirect(res, "Google did not return an email and user id");
     }
 
-    const googleId = data.id;
-
-    if (!googleId) {
-      return res.status(400).json({
-        success: false,
-        message: "Google user ID not available",
-      });
-    }
-
-    let user = await User.findOne({
+    const session = await completeSocialLogin({
       email: data.email,
+      provider: "google",
+      providerId: data.id,
     });
 
-    if (!user) {
-      user = await User.create({
-        email: data.email,
-        isEmailVerified: true,
-        authProvider: "google",
-        providerId: googleId,
-        role: UserRole.CUSTOMER,
-      });
-    } else if (!user.providerId) {
-      user.providerId = googleId;
-      user.authProvider = "google";
-      user.isEmailVerified = true;
-
-      await user.save();
-    }
-
-    const accessToken = generateAccessToken({
-      userId: user._id.toString(),
-      role: user.role,
-      organizationId: user.organizationId?.toString(),
-    });
-
-    return res.redirect(
-      `${env.frontendUrl}/oauth-success?token=${accessToken}`,
-    );
+    return oauthFrontendRedirect(res, session);
   } catch (error) {
     console.error("Google authentication error:", error);
-
-    return res.status(500).json({
-      success: false,
-      message: "Google authentication failed",
-    });
+    return oauthErrorRedirect(res, "Google authentication failed");
   }
 };
 
-//Lindedln Auth 2.0
 export const linkedinLoginController = (_req: Request, res: Response) => {
-  const authUrl = getLinkedInAuthUrl();
-  return res.redirect(authUrl);
+  try {
+    const authUrl = getLinkedInAuthUrl();
+    return res.redirect(authUrl);
+  } catch (error) {
+    return oauthErrorRedirect(
+      res,
+      error instanceof Error ? error.message : "LinkedIn OAuth is not configured",
+    );
+  }
 };
 
 export const linkedinCallbackController = async (
@@ -457,79 +464,35 @@ export const linkedinCallbackController = async (
   res: Response,
 ) => {
   try {
+    if (typeof req.query.error === "string") {
+      return oauthErrorRedirect(res, req.query.error);
+    }
+
     const { code } = req.query;
 
     if (!code || typeof code !== "string") {
-      return res.status(400).json({
-        success: false,
-        message: "LinkedIn authorization code is missing",
-      });
+      return oauthErrorRedirect(res, "LinkedIn authorization code is missing");
     }
 
-    // 1. Exchange authorization code
-    //    for LinkedIn access token
     const linkedinAccessToken = await getLinkedInAccessToken(code);
-
-    // 2. Get LinkedIn user information
     const linkedInUser = await getLinkedInUserInfo(linkedinAccessToken);
 
-    if (!linkedInUser.sub) {
-      return res.status(400).json({
-        success: false,
-        message: "LinkedIn user ID not available",
-      });
+    if (!linkedInUser.sub || !linkedInUser.email) {
+      return oauthErrorRedirect(
+        res,
+        "LinkedIn did not return an email and user id. Enable OpenID email scope.",
+      );
     }
 
-    if (!linkedInUser.email) {
-      return res.status(400).json({
-        success: false,
-        message: "LinkedIn email not available",
-      });
-    }
-
-    const linkedinId = linkedInUser.sub;
-
-    // 3. Find existing EventHub user
-    let user = await User.findOne({
+    const session = await completeSocialLogin({
       email: linkedInUser.email,
+      provider: "linkedin",
+      providerId: linkedInUser.sub,
     });
 
-    // 4. Create new user
-    if (!user) {
-      user = await User.create({
-        email: linkedInUser.email,
-        isEmailVerified: true,
-        authProvider: "linkedin",
-        providerId: linkedinId,
-        role: UserRole.CUSTOMER,
-      });
-    }
-
-    // 5. Link LinkedIn to existing user
-    else if (!user.providerId) {
-      user.providerId = linkedinId;
-      user.authProvider = "linkedin";
-      user.isEmailVerified = true;
-
-      await user.save();
-    }
-
-    // 6. Generate EventHub access token
-    const eventHubAccessToken = generateAccessToken({
-      userId: user._id.toString(),
-      role: user.role,
-      organizationId: user.organizationId?.toString(),
-    });
-    // 7. Redirect frontend
-    return res.redirect(
-      `${env.frontendUrl}/oauth-success?token=${eventHubAccessToken}`,
-    );
+    return oauthFrontendRedirect(res, session);
   } catch (error) {
     console.error("LinkedIn authentication error:", error);
-
-    return res.status(500).json({
-      success: false,
-      message: "LinkedIn authentication failed",
-    });
+    return oauthErrorRedirect(res, "LinkedIn authentication failed");
   }
 };

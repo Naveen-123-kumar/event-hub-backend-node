@@ -7,6 +7,7 @@ import { Permission } from "../auth/auth.types";
 
 import {
   createOrganizationAdminController,
+  deleteOwnAccountController,
   deleteUserController,
   getUserController,
   getUsersController,
@@ -58,6 +59,8 @@ router.patch(
   authorize(Permission.USER_UPDATE),
   updateUserStatusController,
 );
+
+router.delete("/me", authenticate, deleteOwnAccountController);
 
 router.delete(
   "/:userId",

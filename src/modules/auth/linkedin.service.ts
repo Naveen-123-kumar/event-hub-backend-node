@@ -2,11 +2,19 @@ import axios from "axios";
 
 import { env } from "../../config/env";
 
-const LINKEDIN_AUTH_URL = "https://www.linkedin.com/oauth/authorization";
-const LINKEDIN_TOKEN_URL = "https://www.linkedin.com/oauth/accessToken";
-const LINKEDIN_USERINFO_URL = "https://api.linkedin.com/userinfo";
+const LINKEDIN_AUTH_URL = "https://www.linkedin.com/oauth/v2/authorization";
+const LINKEDIN_TOKEN_URL = "https://www.linkedin.com/oauth/v2/accessToken";
+const LINKEDIN_USERINFO_URL = "https://api.linkedin.com/v2/userinfo";
 
 export const getLinkedInAuthUrl = (): string => {
+  if (
+    !env.linkedinClientId ||
+    !env.linkedinClientSecret ||
+    !env.linkedinCallbackUrl ||
+    env.linkedinClientId.startsWith("your-")
+  ) {
+    throw new Error("LinkedIn OAuth is not configured");
+  }
   const params = new URLSearchParams({
     response_type: "code",
     client_id: env.linkedinClientId,

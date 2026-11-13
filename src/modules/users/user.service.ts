@@ -1,7 +1,13 @@
 import bcrypt from "bcrypt";
 import { Types } from "mongoose";
 import { AccessTokenPayload } from "../../utils/jwt";
-import { User } from "../auth/auth.model";
+import {
+  EmailVerificationToken,
+  Otp,
+  PasswordResetToken,
+  RefreshToken,
+  User,
+} from "../auth/auth.model";
 import { UserRole } from "../auth/auth.types";
 import { Organization } from "../organizations/organization.model";
 
@@ -280,11 +286,27 @@ export const deleteUser = async (userId: string) => {
     throw new Error("Invalid user ID");
   }
 
-  const user = await User.findByIdAndDelete(userId);
+  const user = await User.findById(userId);
 
   if (!user) {
     throw new Error("User not found");
   }
 
-  return user;
+  if (user.role === UserRole.SUPER_ADMIN) {
+    const superAdmins = await User.countDocuments({ role: UserRole.SUPER_ADMIN });
+    if (superAdmins <= 1) {
+      throw new Error("Cannot delete the last super admin");
+    }
+  }
+
+  await Promise.all([
+    RefreshToken.deleteMany({ userId: user._id }),
+    Otp.deleteMany({ userId: user._id }),
+    PasswordResetToken.deleteMany({ userId: user._id }),
+    EmailVerificationToken.deleteMany({ userId: user._id }),
+  ]);
+
+  await User.findByIdAndDelete(user._id);
+
+  return { id: user._id.toString(), email: user.email };
 };

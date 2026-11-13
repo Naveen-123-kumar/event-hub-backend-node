@@ -47,11 +47,28 @@ export const createEventController = async (req: Request, res: Response) => {
 
 export const getEventsController = async (req: Request, res: Response) => {
   try {
-    const organizationId = req.user?.organizationId;
-    const events = await getEvents(organizationId);
+    const page = Number(req.query.page) || 1;
+    const limit = Number(req.query.limit) || 9;
+    const q = typeof req.query.q === "string" ? req.query.q : undefined;
+    const city = typeof req.query.city === "string" ? req.query.city : undefined;
+    const sort = typeof req.query.sort === "string" ? req.query.sort : undefined;
+    const isSuperAdmin = req.user?.role === "super_admin";
+    const isOrgStaff = Boolean(req.user?.organizationId);
+
+    const result = await getEvents({
+      page,
+      limit,
+      q,
+      city,
+      sort,
+      publishedOnly: !isOrgStaff && !isSuperAdmin,
+      organizationId: isOrgStaff ? req.user?.organizationId : undefined,
+    });
+
     return res.status(200).json({
       success: true,
-      data: events,
+      data: result.data,
+      pagination: result.pagination,
     });
   } catch (error) {
     return res.status(400).json({
@@ -65,7 +82,16 @@ export const getEventsController = async (req: Request, res: Response) => {
 export const getEventController = async (req: Request, res: Response) => {
   try {
     const { eventId } = eventIdSchema.parse(req.params);
-    const event = await getEventById(eventId, req.user?.organizationId);
+    const staffOrg = req.user?.organizationId;
+    const event = await getEventById(eventId, staffOrg);
+    const isCatalogueViewer =
+      !req.user || req.user.role === "customer" || req.user.role === "support_agent";
+    if (isCatalogueViewer && event.status !== "PUBLISHED") {
+      return res.status(404).json({
+        success: false,
+        message: "Event not found",
+      });
+    }
     return res.status(200).json({
       success: true,
       data: event,

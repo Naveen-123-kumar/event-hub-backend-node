@@ -1,7 +1,5 @@
 import { google } from "googleapis";
 import { env } from "../../config/env";
-import { User } from "./auth.model";
-import { UserRole } from "./auth.types";
 
 export const googleOAuth2Client = new google.auth.OAuth2(
   env.googleClientId,
@@ -10,6 +8,9 @@ export const googleOAuth2Client = new google.auth.OAuth2(
 );
 
 export const getGoogleAuthUrl = (): string => {
+  if (!env.googleClientId || !env.googleClientSecret || !env.googleCallbackUrl) {
+    throw new Error("Google OAuth is not configured");
+  }
   return googleOAuth2Client.generateAuthUrl({
     access_type: "offline",
     scope: ["openid", "email", "profile"],
