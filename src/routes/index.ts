@@ -6,6 +6,8 @@ import eventRoutes from "../modules/events/event.routes";
 import ticketRoutes from "../tickets/ticket.routes";
 import bookingRoutes from "../bookings/booking.routes";
 import paymentRoutes from "../payments/payment.routes";
+import reportRoutes from "../reports/report.routes";
+import supportRoutes from "../support/support.routes";
 
 const router = Router();
 
@@ -23,5 +25,7 @@ router.use("/events", eventRoutes);
 router.use("/tickets", ticketRoutes);
 router.use("/bookings", bookingRoutes);
 router.use("/payments", paymentRoutes);
+router.use("/reports", reportRoutes);
+router.use("/support", supportRoutes);
 
 export default router;

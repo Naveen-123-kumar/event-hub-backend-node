@@ -31,7 +31,9 @@ export const createPaymentOrder = async ({
       paymentId: existingPayment.id,
       razorpayOrderId: existingPayment.razorpayOrderId,
       amount: existingPayment.amount,
+      amountPaise: Math.round(existingPayment.amount * 100),
       currency: existingPayment.currency,
+      keyId: process.env.RAZORPAY_KEY_ID,
       paymentMethod: existingPayment.paymentMethod,
     };
   }
@@ -54,7 +56,8 @@ export const createPaymentOrder = async ({
   return {
     paymentId: payment.id,
     razorpayOrderId: razorpayOrder.id,
-    amount: razorpayOrder.amount,
+    amount,
+    amountPaise: razorpayOrder.amount,
     currency: razorpayOrder.currency,
     keyId: process.env.RAZORPAY_KEY_ID,
     paymentMethod: payment.paymentMethod,

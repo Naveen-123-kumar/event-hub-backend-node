@@ -26,4 +26,9 @@ export const env = {
   linkedinClientId: process.env.LINKEDIN_CLIENT_ID || "",
   linkedinClientSecret: process.env.LINKEDIN_CLIENT_SECRET || "",
   linkedinCallbackUrl: (process.env.LINKEDIN_CALLBACK_URL || "").replace(/^["']|["']$/g, ""),
+
+  awsRegion: process.env.AWS_REGION || "",
+  awsS3Bucket: process.env.AWS_S3_BUCKET || "",
+  awsAccessKeyId: process.env.AWS_ACCESS_KEY_ID || "",
+  awsSecretAccessKey: process.env.AWS_SECRET_ACCESS_KEY || "",
 };

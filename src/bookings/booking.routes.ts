@@ -1,13 +1,14 @@
 import { Router } from "express";
 
 import { authenticate } from "../middleware/auth.middleware";
-import { authorize } from "../middleware/authorization.middleware";
+import { authorize, authorizeAny } from "../middleware/authorization.middleware";
 import { Permission } from "../modules/auth/auth.types";
 
 import {
   createBookingController,
   getBookingByIdController,
   getMyBookingsController,
+  listBookingsController,
   cancelBookingController,
 } from "./booking.controller";
 
@@ -30,14 +31,14 @@ router.get(
 router.get(
   "/",
   authenticate,
-  authorize(Permission.BOOKING_VIEW_OWN),
-  getMyBookingsController,
+  authorize(Permission.BOOKING_VIEW),
+  listBookingsController,
 );
 
 router.get(
   "/:bookingId",
   authenticate,
-  authorize(Permission.BOOKING_VIEW_OWN),
+  authorizeAny(Permission.BOOKING_VIEW_OWN, Permission.BOOKING_VIEW),
   getBookingByIdController,
 );
 

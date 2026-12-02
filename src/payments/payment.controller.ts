@@ -1,6 +1,15 @@
 import { Request, Response } from "express";
 import { Booking } from "../bookings/booking.model";
-import { BookingStatus, PaymentStatus as BookingPaymentStatus } from "../bookings/booking.types";
+import {
+  BookingStatus,
+  OPEN_HOLD_STATUSES,
+  PaymentStatus as BookingPaymentStatus,
+} from "../bookings/booking.types";
+import {
+  razorpayCheckoutSignature,
+  razorpayWebhookSignature,
+  signaturesMatch,
+} from "../integrations/razorpay/signature";
 import { createPaymentOrder } from "./payment.service";
 import { Payment } from "./payment.model";
 import { PaymentMethod, PaymentStatus } from "./payment.types";
@@ -25,6 +34,16 @@ export const createPayment = async (req: Request, res: Response): Promise<void> 
       return;
     }
 
+    if (booking.expiresAt.getTime() <= Date.now()) {
+      res.status(400).json({ success: false, message: "Booking hold has expired" });
+      return;
+    }
+
+    if (!OPEN_HOLD_STATUSES.includes(booking.status)) {
+      res.status(400).json({ success: false, message: "Booking is not awaiting payment" });
+      return;
+    }
+
     const methodRaw = String(req.body?.paymentMethod ?? req.body?.method ?? "").toLowerCase();
     const allowed = Object.values(PaymentMethod) as string[];
     const paymentMethod = allowed.includes(methodRaw)
@@ -37,6 +56,7 @@ export const createPayment = async (req: Request, res: Response): Promise<void> 
       paymentMethod,
     });
 
+    booking.status = BookingStatus.PAYMENT_PENDING;
     booking.paymentTransactionId = order.paymentId;
     await booking.save();
 
@@ -62,15 +82,30 @@ export const verifyPayment = async (req: Request, res: Response): Promise<void> 
       req.body?.razorpay_payment_id ?? req.body?.razorpayPaymentId ?? "",
     );
     const bookingId = String(req.body?.bookingId ?? "");
+    const signature = String(req.body?.razorpay_signature ?? req.body?.razorpaySignature ?? "");
+    const secret = process.env.RAZORPAY_KEY_SECRET || "";
 
-    if (!orderId && !bookingId) {
+    if (!secret) {
+      res.status(503).json({ success: false, message: "Payment provider is not configured" });
+      return;
+    }
+
+    if (!orderId || !paymentId || !signature || !bookingId) {
       res.status(400).json({ success: false, message: "Missing payment identifiers" });
       return;
     }
 
-    const payment = orderId
-      ? await Payment.findOne({ where: { razorpayOrderId: orderId } })
-      : await Payment.findOne({ where: { bookingId } });
+    const expected = razorpayCheckoutSignature(orderId, paymentId, secret);
+    if (!signaturesMatch(expected, signature)) {
+      res.status(400).json({ success: false, message: "Invalid payment signature" });
+      return;
+    }
+
+    const payment = await Payment.findOne({ where: { razorpayOrderId: orderId } });
+    if (payment && payment.bookingId !== bookingId) {
+      res.status(400).json({ success: false, message: "Payment does not match this booking" });
+      return;
+    }
 
     if (payment) {
       payment.status = PaymentStatus.SUCCESS;
@@ -79,12 +114,20 @@ export const verifyPayment = async (req: Request, res: Response): Promise<void> 
       await payment.save();
     }
 
-    if (bookingId) {
-      await Booking.findByIdAndUpdate(bookingId, {
-        status: BookingStatus.CONFIRMED,
-        paymentStatus: BookingPaymentStatus.SUCCESS,
-        paymentTransactionId: payment?.id ?? paymentId,
-      });
+    const booking = await Booking.findById(bookingId);
+    if (!booking) {
+      res.status(404).json({ success: false, message: "Booking not found" });
+      return;
+    }
+    if (req.user && booking.userId.toString() !== req.user.id) {
+      res.status(403).json({ success: false, message: "Forbidden" });
+      return;
+    }
+    if (booking.status !== BookingStatus.CONFIRMED) {
+      booking.status = BookingStatus.CONFIRMED;
+      booking.paymentStatus = BookingPaymentStatus.SUCCESS;
+      booking.paymentTransactionId = payment?.id ?? paymentId;
+      await booking.save();
     }
 
     res.status(200).json({
@@ -107,10 +150,24 @@ export const handlePaymentWebhook = async (req: Request, res: Response): Promise
     );
     const eventType = String(req.body?.event ?? "unknown");
 
+    const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET || "";
+    const webhookSignature = String(req.header("x-razorpay-signature") ?? "");
+    if (!webhookSecret || !req.rawBody || !webhookSignature) {
+      res.status(401).json({ success: false, message: "Invalid webhook signature" });
+      return;
+    }
+    const expectedWebhook = razorpayWebhookSignature(req.rawBody, webhookSecret);
+    if (!signaturesMatch(expectedWebhook, webhookSignature)) {
+      res.status(401).json({ success: false, message: "Invalid webhook signature" });
+      return;
+    }
+
     if (!eventId) {
       res.status(400).json({ success: false, message: "Missing webhook event id" });
       return;
     }
+
+    const paidEvent = eventType === "payment.captured" || eventType === "order.paid";
 
     try {
       await PaymentWebhookEvent.create({
@@ -126,7 +183,7 @@ export const handlePaymentWebhook = async (req: Request, res: Response): Promise
     }
 
     const orderId = req.body?.payload?.payment?.entity?.order_id as string | undefined;
-    if (orderId) {
+    if (paidEvent && orderId) {
       const payment = await Payment.findOne({ where: { razorpayOrderId: orderId } });
       if (payment) {
         payment.status = PaymentStatus.SUCCESS;

@@ -13,6 +13,7 @@ export interface CreateEventInput {
   startDate: Date;
   endDate: Date;
   capacity: number;
+  imageUrl?: string;
 }
 
 export interface UpdateEventInput {
@@ -23,4 +24,5 @@ export interface UpdateEventInput {
   startDate?: Date;
   endDate?: Date;
   capacity?: number;
+  imageUrl?: string;
 }

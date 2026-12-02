@@ -57,11 +57,14 @@ export const createTicket = async (
 export const getEventTickets = async (
   eventId: string,
   organizationId?: string,
+  query: { q?: string; page?: number; limit?: number; sort?: string; order?: string } = {},
 ) => {
   if (!Types.ObjectId.isValid(eventId)) {
     throw new Error("Invalid event ID");
   }
 
+  const page = Math.max(1, query.page ?? 1);
+  const limit = Math.min(100, Math.max(1, query.limit ?? 50));
   const filter: Record<string, unknown> = {
     eventId,
   };
@@ -69,8 +72,31 @@ export const getEventTickets = async (
   if (organizationId) {
     filter.organizationId = organizationId;
   }
+  if (query.q?.trim()) {
+    filter.name = new RegExp(query.q.trim(), "i");
+  }
 
-  return Ticket.find(filter).sort({ price: 1 }).lean();
+  const field = query.sort === "name" ? "name" : "price";
+  const dir = query.order === "desc" || query.sort?.startsWith("-") ? -1 : 1;
+
+  const [data, total] = await Promise.all([
+    Ticket.find(filter)
+      .sort({ [field]: dir })
+      .skip((page - 1) * limit)
+      .limit(limit)
+      .lean(),
+    Ticket.countDocuments(filter),
+  ]);
+
+  return {
+    data,
+    pagination: {
+      page,
+      limit,
+      total,
+      pages: Math.max(1, Math.ceil(total / limit) || 1),
+    },
+  };
 };
 export const getTicketById = async (
   ticketId: string,

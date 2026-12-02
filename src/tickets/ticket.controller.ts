@@ -7,6 +7,7 @@ import {
   updateTicket,
 } from "./ticket.service";
 
+import { actorOrganizationId } from "../modules/events/event-access";
 import {
   createTicketSchema,
   eventIdSchema,
@@ -16,16 +17,14 @@ import {
 
 export const createTicketController = async (req: Request, res: Response) => {
   try {
-    if (!req.user?.organizationId) {
-      return res.status(403).json({
-        success: false,
-        message: "Organization access required",
-      });
+    if (!req.user) {
+      return res.status(401).json({ success: false, message: "Authentication required" });
     }
 
     const { eventId } = eventIdSchema.parse(req.params);
     const data = createTicketSchema.parse(req.body);
-    const ticket = await createTicket(eventId, req.user.organizationId, data);
+    const organizationId = await actorOrganizationId(req.user, { eventId });
+    const ticket = await createTicket(eventId, organizationId, data);
 
     return res.status(201).json({
       success: true,
@@ -46,10 +45,17 @@ export const getEventTicketsController = async (
 ) => {
   try {
     const { eventId } = eventIdSchema.parse(req.params);
-    const tickets = await getEventTickets(eventId, req.user?.organizationId);
+    const tickets = await getEventTickets(eventId, req.user?.organizationId, {
+      q: typeof req.query.q === "string" ? req.query.q : undefined,
+      page: Number(req.query.page) || 1,
+      limit: Number(req.query.limit) || 50,
+      sort: typeof req.query.sort === "string" ? req.query.sort : undefined,
+      order: typeof req.query.order === "string" ? req.query.order : undefined,
+    });
     return res.status(200).json({
       success: true,
-      data: tickets,
+      data: tickets.data,
+      pagination: tickets.pagination,
     });
   } catch (error) {
     return res.status(400).json({
@@ -77,16 +83,14 @@ export const getTicketController = async (req: Request, res: Response) => {
 };
 export const updateTicketController = async (req: Request, res: Response) => {
   try {
-    if (!req.user?.organizationId) {
-      return res.status(403).json({
-        success: false,
-        message: "Organization access required",
-      });
+    if (!req.user) {
+      return res.status(401).json({ success: false, message: "Authentication required" });
     }
 
     const { ticketId } = ticketIdSchema.parse(req.params);
     const data = updateTicketSchema.parse(req.body);
-    const ticket = await updateTicket(ticketId, req.user.organizationId, data);
+    const organizationId = await actorOrganizationId(req.user, { ticketId });
+    const ticket = await updateTicket(ticketId, organizationId, data);
     return res.status(200).json({
       success: true,
       message: "Ticket updated successfully",
@@ -102,15 +106,13 @@ export const updateTicketController = async (req: Request, res: Response) => {
 };
 export const deleteTicketController = async (req: Request, res: Response) => {
   try {
-    if (!req.user?.organizationId) {
-      return res.status(403).json({
-        success: false,
-        message: "Organization access required",
-      });
+    if (!req.user) {
+      return res.status(401).json({ success: false, message: "Authentication required" });
     }
 
     const { ticketId } = ticketIdSchema.parse(req.params);
-    await deleteTicket(ticketId, req.user.organizationId);
+    const organizationId = await actorOrganizationId(req.user, { ticketId });
+    await deleteTicket(ticketId, organizationId);
     return res.status(200).json({
       success: true,
       message: "Ticket deleted successfully",

@@ -16,6 +16,7 @@ export interface IEvent {
 
   capacity: number;
   registeredCount: number;
+  imageUrl?: string;
 
   status: EventStatus;
 
@@ -87,6 +88,12 @@ const eventSchema = new Schema<IEvent>(
       type: Number,
       default: 0,
       min: 0,
+    },
+
+    imageUrl: {
+      type: String,
+      trim: true,
+      maxlength: 2000,
     },
 
     status: {

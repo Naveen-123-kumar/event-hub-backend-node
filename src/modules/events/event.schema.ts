@@ -22,6 +22,8 @@ const eventFields = {
   endDate: z.coerce.date(),
 
   capacity: z.number().int().positive("Capacity must be greater than zero"),
+
+  imageUrl: z.string().trim().url("Image URL must be a valid URL").max(2000).optional(),
 };
 
 //Create Event

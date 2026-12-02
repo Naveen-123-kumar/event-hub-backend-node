@@ -46,11 +46,15 @@ export const createOrganizationController = async (
   }
 };
 
-export const getOrganizationsController = async (
-  _req: Request,
-  res: Response,
-) => {
+export const getOrganizationsController = async (req: Request, res: Response) => {
   try {
+    if (req.user && req.user.role !== "super_admin") {
+      if (!req.user.organizationId) {
+        return res.status(200).json({ success: true, data: [] });
+      }
+      const organization = await getOrganizationById(req.user.organizationId);
+      return res.status(200).json({ success: true, data: [organization] });
+    }
     const organizations = await getOrganizations();
 
     return res.status(200).json({

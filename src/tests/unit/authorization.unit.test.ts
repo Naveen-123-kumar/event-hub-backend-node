@@ -48,6 +48,27 @@ describe("authorize", () => {
     assert.equal(res.statusCode, 403);
   });
 
+  it("lets a support agent read bookings they do not own", () => {
+    let called = false;
+    const req = {
+      user: { id: "u1", email: "a@b.co", role: UserRole.SUPPORT_AGENT },
+    } as Request;
+    const res = mockResponse();
+    authorize(Permission.BOOKING_VIEW)(req, res as unknown as Response, () => {
+      called = true;
+    });
+    assert.equal(called, true);
+  });
+
+  it("blocks a customer from listing every booking", () => {
+    const req = {
+      user: { id: "u1", email: "a@b.co", role: UserRole.CUSTOMER },
+    } as Request;
+    const res = mockResponse();
+    authorize(Permission.BOOKING_VIEW)(req, res as unknown as Response, () => undefined);
+    assert.equal(res.statusCode, 403);
+  });
+
   it("requires a signed-in user", () => {
     const res = mockResponse();
     authorize(Permission.BOOKING_CREATE)({} as Request, res as unknown as Response, () => undefined);

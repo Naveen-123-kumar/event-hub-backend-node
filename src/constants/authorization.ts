@@ -1,5 +1,8 @@
 import { UserRole, Permission } from "../modules/auth/auth.types";
 
+/**
+ * The only role map the API enforces. Middleware imports this file.
+ */
 export const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
   [UserRole.SUPER_ADMIN]: [
     Permission.ORGANIZATION_CREATE,
@@ -23,11 +26,14 @@ export const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
 
     Permission.REGISTRATION_VIEW,
 
+    Permission.BOOKING_VIEW,
+    Permission.BOOKING_MANAGE,
     Permission.BOOKING_VIEW_OWN,
     Permission.BOOKING_CREATE,
     Permission.BOOKING_CANCEL_OWN,
 
     Permission.PAYMENT_VIEW,
+    Permission.PAYMENT_MANAGE,
 
     Permission.REPORT_PLATFORM_VIEW,
     Permission.REPORT_ORGANIZATION_VIEW,
@@ -37,6 +43,9 @@ export const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
   ],
 
   [UserRole.ORGANIZATION_ADMIN]: [
+    Permission.ORGANIZATION_VIEW,
+    Permission.ORGANIZATION_UPDATE,
+
     Permission.USER_CREATE,
     Permission.USER_VIEW,
     Permission.USER_UPDATE,
@@ -55,6 +64,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
 
     Permission.REGISTRATION_VIEW,
 
+    Permission.BOOKING_VIEW,
     Permission.BOOKING_VIEW_OWN,
     Permission.BOOKING_CREATE,
     Permission.BOOKING_CANCEL_OWN,
@@ -90,11 +100,12 @@ export const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
   ],
 
   [UserRole.SUPPORT_AGENT]: [
+    Permission.USER_VIEW,
     Permission.EVENT_VIEW,
     Permission.TICKET_VIEW,
-
-    Permission.BOOKING_VIEW_OWN,
-
+    Permission.BOOKING_VIEW,
+    Permission.REGISTRATION_VIEW,
+    Permission.PAYMENT_VIEW,
     Permission.SUPPORT_VIEW,
     Permission.SUPPORT_MANAGE,
   ],

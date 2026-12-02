@@ -9,6 +9,7 @@ import { TicketStatus } from "../tickets/ticket.types";
 import { Booking } from "./booking.model";
 import {
   BookingStatus,
+  OPEN_HOLD_STATUSES,
   PaymentStatus,
   CreateBookingInput,
 } from "./booking.types";
@@ -29,6 +30,7 @@ export const createBooking = async (
     throw new Error("At least one ticket is required");
   }
 
+  const merged = new Map<string, number>();
   for (const item of input.items) {
     if (!Types.ObjectId.isValid(item.ticketId)) {
       throw new Error(`Invalid ticket ID: ${item.ticketId}`);
@@ -37,7 +39,11 @@ export const createBooking = async (
     if (!Number.isInteger(item.quantity) || item.quantity <= 0) {
       throw new Error(`Invalid quantity for ticket: ${item.ticketId}`);
     }
+    merged.set(item.ticketId, (merged.get(item.ticketId) ?? 0) + item.quantity);
   }
+  const items = [...merged.entries()].map(([ticketId, quantity]) => ({ ticketId, quantity }));
+
+  await expireStaleBookings();
 
   const session = await Booking.startSession();
 
@@ -62,6 +68,19 @@ export const createBooking = async (
       throw new Error("Event has already ended");
     }
 
+    const requested = items.reduce((sum, item) => sum + item.quantity, 0);
+    const active = await Booking.find({
+      eventId: event._id,
+      status: { $in: [...OPEN_HOLD_STATUSES, BookingStatus.CONFIRMED] },
+    }).session(session);
+    const used = active.reduce(
+      (sum, booking) => sum + booking.items.reduce((itemSum, item) => itemSum + item.quantity, 0),
+      0,
+    );
+    if (used + requested > event.capacity) {
+      throw new Error("Event capacity exceeded");
+    }
+
     const bookingItems: {
       ticketId: Types.ObjectId;
       ticketName: string;
@@ -72,7 +91,7 @@ export const createBooking = async (
 
     let totalAmount = 0;
 
-    for (const item of input.items) {
+    for (const item of items) {
       const ticketId = new Types.ObjectId(item.ticketId);
 
       const reservedTicket = await Ticket.findOneAndUpdate(
@@ -134,7 +153,7 @@ export const createBooking = async (
           eventId: event._id,
           items: bookingItems,
           totalAmount,
-          status: BookingStatus.PENDING,
+          status: BookingStatus.RESERVED,
           paymentStatus: PaymentStatus.PENDING,
           expiresAt,
         },
@@ -155,10 +174,104 @@ export const createBooking = async (
   }
 };
 
+export const expireStaleBookings = async () => {
+  const due = await Booking.find({
+    status: { $in: OPEN_HOLD_STATUSES },
+    expiresAt: { $lte: new Date() },
+  }).select("_id");
+
+  let expired = 0;
+  for (const row of due) {
+    const session = await Booking.startSession();
+    try {
+      session.startTransaction();
+      const booking = await Booking.findOne({
+        _id: row._id,
+        status: { $in: OPEN_HOLD_STATUSES },
+        expiresAt: { $lte: new Date() },
+      }).session(session);
+      if (!booking) {
+        await session.abortTransaction();
+        continue;
+      }
+      for (const item of booking.items) {
+        const ticket = await Ticket.findOneAndUpdate(
+          { _id: item.ticketId, eventId: booking.eventId },
+          { $inc: { availableQuantity: item.quantity } },
+          { new: true, session },
+        );
+        if (!ticket) {
+          throw new Error(`Ticket not found: ${item.ticketId.toString()}`);
+        }
+      }
+      booking.status = BookingStatus.EXPIRED;
+      await booking.save({ session });
+      await session.commitTransaction();
+      expired += 1;
+    } catch (error) {
+      await session.abortTransaction();
+      console.error("Failed to expire booking", row._id.toString(), error);
+    } finally {
+      await session.endSession();
+    }
+  }
+  return expired;
+};
+
+export const listBookings = async (query: {
+  organizationId?: string;
+  page?: number;
+  limit?: number;
+}) => {
+  const page = Math.max(1, query.page ?? 1);
+  const limit = Math.min(50, Math.max(1, query.limit ?? 20));
+  const filter: Record<string, unknown> = {};
+  if (query.organizationId && Types.ObjectId.isValid(query.organizationId)) {
+    filter.organizationId = new Types.ObjectId(query.organizationId);
+  }
+  const [data, total] = await Promise.all([
+    Booking.find(filter)
+      .sort({ createdAt: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit)
+      .lean(),
+    Booking.countDocuments(filter),
+  ]);
+  return {
+    data,
+    pagination: {
+      page,
+      limit,
+      total,
+      pages: Math.max(1, Math.ceil(total / limit) || 1),
+    },
+  };
+};
+
+export const getEventRegistrations = async (eventId: string, organizationId?: string) => {
+  if (!Types.ObjectId.isValid(eventId)) {
+    throw new Error("Invalid event ID");
+  }
+  const event = await Event.findById(eventId).select("organizationId title");
+  if (!event) throw new Error("Event not found");
+  if (organizationId && event.organizationId.toString() !== organizationId) {
+    throw new Error("Event not found");
+  }
+  const registrations = await Booking.find({
+    eventId: event._id,
+    status: { $in: [...OPEN_HOLD_STATUSES, BookingStatus.CONFIRMED] },
+  })
+    .sort({ createdAt: -1 })
+    .lean();
+  return { eventId: event._id, title: event.title, registrations };
+};
+
 export const getMyBookings = async (userId: string) => {
   if (!Types.ObjectId.isValid(userId)) {
     throw new Error("Invalid user ID");
   }
+
+  await expireStaleBookings();
 
   const bookings = await Booking.find({
     userId: new Types.ObjectId(userId),
@@ -169,6 +282,29 @@ export const getMyBookings = async (userId: string) => {
     .lean();
 
   return bookings;
+};
+
+export const getBookingForActor = async (
+  bookingId: string,
+  actor: { id: string; role: string; organizationId?: string },
+) => {
+  if (!Types.ObjectId.isValid(bookingId)) {
+    throw new Error("Invalid booking ID");
+  }
+  if (actor.role === "super_admin" || actor.role === "support_agent") {
+    const booking = await Booking.findById(bookingId).lean();
+    if (!booking) throw new Error("Booking not found");
+    return booking;
+  }
+  if (actor.role === "organization_admin" && actor.organizationId) {
+    const booking = await Booking.findOne({
+      _id: new Types.ObjectId(bookingId),
+      organizationId: new Types.ObjectId(actor.organizationId),
+    }).lean();
+    if (!booking) throw new Error("Booking not found");
+    return booking;
+  }
+  return getBookingById(bookingId, actor.id);
 };
 
 export const getBookingById = async (bookingId: string, userId: string) => {
@@ -232,6 +368,10 @@ export const cancelBooking = async (bookingId: string, userId: string) => {
       booking.paymentStatus === PaymentStatus.SUCCESS
     ) {
       throw new Error("Confirmed paid booking requires a refund");
+    }
+
+    if (!OPEN_HOLD_STATUSES.includes(booking.status)) {
+      throw new Error("Booking cannot be cancelled");
     }
 
     for (const item of booking.items) {
