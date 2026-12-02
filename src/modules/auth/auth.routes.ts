@@ -9,6 +9,8 @@ import {
   resetPasswordController,
   generateOtpController,
   validateOtpController,
+  requestLoginOtpController,
+  loginWithOtpController,
   verifyEmailController,
   verifyEmailLinkController,
   googleLoginController,
@@ -28,6 +30,8 @@ router.post("/forgot-password", forgotPasswordController);
 router.post("/reset-password", resetPasswordController);
 router.post("/generate-otp", generateOtpController);
 router.post("/validate-otp", validateOtpController);
+router.post("/otp/request", requestLoginOtpController);
+router.post("/otp/login", loginWithOtpController);
 router.get("/verify-email", verifyEmailLinkController);
 router.post("/verify-email", verifyEmailController);
 router.get("/google", googleLoginController);

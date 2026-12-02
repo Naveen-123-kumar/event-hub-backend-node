@@ -14,6 +14,7 @@ import { generateAccessToken, generateRefreshToken } from "../../utils/jwt";
 import {
   sendPasswordResetEmail,
   sendVerificationOtpEmail,
+  sendLoginOtpEmail,
   sendEmailVerificationLink,
 } from "../services/email.service";
 import { env } from "../../config/env";
@@ -89,6 +90,14 @@ export const loginUser = async (data: LoginInput) => {
     throw new Error("Email yet to be verified");
   }
 
+  return issueSession(user);
+};
+
+async function issueSession(user: {
+  _id: { toString(): string };
+  role: UserRole;
+  organizationId?: { toString(): string } | null;
+}) {
   const accessToken = generateAccessToken({
     userId: user._id.toString(),
     role: user.role,
@@ -107,7 +116,37 @@ export const loginUser = async (data: LoginInput) => {
     accessToken,
     refreshToken,
   };
-};
+}
+
+async function storeAndSendOtp(
+  user: { _id: unknown; email: string },
+  purpose: "verify" | "login",
+) {
+  await Otp.deleteMany({ userId: user._id });
+
+  const otp = Math.floor(100000 + Math.random() * 900000).toString();
+  const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
+
+  await Otp.create({
+    userId: user._id,
+    otp,
+    expiresAt,
+    attempts: 0,
+  });
+
+  try {
+    if (purpose === "login") {
+      await sendLoginOtpEmail(user.email, otp);
+    } else {
+      await sendVerificationOtpEmail(user.email, otp);
+    }
+  } catch (error) {
+    console.error("OTP email failed", error);
+  }
+
+  console.log(`OTP for ${user.email}: ${otp}`);
+  return { expiresAt };
+}
 
 export const forgotPassword = async (
   data: ForgotPasswordInput,
@@ -189,26 +228,36 @@ export const generateOtp = async (data: GenerateOtpInput) => {
     throw new Error("User not found");
   }
 
-  await Otp.deleteMany({
-    userId: user._id,
-  });
+  return storeAndSendOtp(user, "verify");
+};
 
-  const otp = Math.floor(100000 + Math.random() * 900000).toString();
+export const requestLoginOtp = async (data: GenerateOtpInput) => {
+  const user = await User.findOne({ email: data.email });
 
-  const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
+  if (!user) {
+    throw new Error("No account for that email");
+  }
 
-  await Otp.create({
-    userId: user._id,
-    otp,
-    expiresAt,
-    attempts: 0,
-  });
-  await sendVerificationOtpEmail(user.email, otp);
+  if (!user.isEmailVerified) {
+    throw new Error("Email yet to be verified");
+  }
 
-  return {
-    otp,
-    expiresAt,
-  };
+  return storeAndSendOtp(user, "login");
+};
+
+export const loginWithOtp = async (data: ValidateOtpInput) => {
+  const user = await User.findOne({ email: data.email });
+
+  if (!user) {
+    throw new Error("Invalid OTP");
+  }
+
+  if (!user.isEmailVerified) {
+    throw new Error("Email yet to be verified");
+  }
+
+  await validateOtp(data);
+  return issueSession(user);
 };
 
 export const validateOtp = async (data: ValidateOtpInput) => {

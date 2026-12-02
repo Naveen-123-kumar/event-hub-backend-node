@@ -106,6 +106,21 @@ export const sendEmailVerificationLink = async (
   });
 };
 
+export const sendLoginOtpEmail = async (email: string, otp: string): Promise<void> => {
+  await deliverMail({
+    to: email,
+    subject: "Your EventHub sign-in code",
+    html: `
+      <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
+        <h2>Sign in to EventHub</h2>
+        <p>Use this code to sign in. It expires in 5 minutes.</p>
+        <p style="letter-spacing: 8px; font-size: 32px; font-weight: 700;">${otp}</p>
+        <p>If you did not ask for this code, you can ignore this email.</p>
+      </div>
+    `,
+  });
+};
+
 export const sendVerificationOtpEmail = async (
   email: string,
   otp: string,

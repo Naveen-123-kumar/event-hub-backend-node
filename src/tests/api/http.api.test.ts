@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, it } from "node:test";
 import request from "supertest";
 import app from "../../app";
+import { Otp } from "../../modules/auth/auth.model";
 import { seedSellableTicket } from "../helpers/catalog";
 import { clearTestMongo, connectTestMongo, disconnectTestMongo } from "../helpers/mongo";
 
@@ -63,5 +64,26 @@ describe("HTTP API", () => {
     const mine = await request(app).get("/api/bookings/me").set("Authorization", `Bearer ${token}`);
     assert.equal(mine.status, 200);
     assert.equal(mine.body.data.length, 1);
+  });
+
+  it("signs in with a one-time code", async () => {
+    const seeded = await seedSellableTicket(`otp-${Date.now()}`);
+    const requested = await request(app).post("/api/auth/otp/request").send({ email: seeded.email });
+    assert.equal(requested.status, 200);
+    assert.equal(requested.body.data.otp, undefined);
+
+    const wrong = await request(app)
+      .post("/api/auth/otp/login")
+      .send({ email: seeded.email, otp: "000000" });
+    assert.equal(wrong.status, 401);
+
+    const stored = await Otp.findOne({ userId: seeded.userId });
+    assert.ok(stored?.otp);
+
+    const login = await request(app)
+      .post("/api/auth/otp/login")
+      .send({ email: seeded.email, otp: stored.otp });
+    assert.equal(login.status, 200);
+    assert.equal(typeof login.body.data.accessToken, "string");
   });
 });

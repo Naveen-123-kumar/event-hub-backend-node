@@ -16,6 +16,8 @@ import {
   resetPassword,
   generateOtp,
   validateOtp,
+  requestLoginOtp,
+  loginWithOtp,
   verifyEmail,
   verifyEmailByToken,
   completeSocialLogin,
@@ -257,6 +259,40 @@ export const resetPasswordController = async (req: Request, res: Response) => {
     return res.status(500).json({
       success: false,
       message: "Something went wrong",
+    });
+  }
+};
+
+export const requestLoginOtpController = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const validatedData = generateOtpSchema.parse(req.body);
+    const result = await requestLoginOtp(validatedData);
+    res.status(200).json({
+      success: true,
+      message: "Sign-in code sent",
+      data: result,
+    });
+  } catch (error) {
+    res.status(400).json({
+      success: false,
+      message: error instanceof Error ? error.message : "Could not send a sign-in code",
+    });
+  }
+};
+
+export const loginWithOtpController = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const validatedData = validateOtpSchema.parse(req.body);
+    const session = await loginWithOtp(validatedData);
+    res.status(200).json({
+      success: true,
+      message: "Login successful",
+      data: session,
+    });
+  } catch (error) {
+    res.status(401).json({
+      success: false,
+      message: error instanceof Error ? error.message : "Invalid OTP",
     });
   }
 };
