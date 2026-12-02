@@ -21,7 +21,10 @@ export async function actorOrganizationId(
     return user.organizationId;
   }
 
-  if (hints.eventId && Types.ObjectId.isValid(hints.eventId)) {
+  if (hints.eventId) {
+    if (!Types.ObjectId.isValid(hints.eventId)) {
+      throw new Error("Invalid event ID");
+    }
     const event = await Event.findById(hints.eventId).select("organizationId");
     if (!event) throw new Error("Event not found");
     return event.organizationId.toString();
