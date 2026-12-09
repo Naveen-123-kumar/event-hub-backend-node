@@ -70,12 +70,17 @@ export const login = async (req: Request, res: Response): Promise<void> => {
   try {
     const validatedData = loginSchema.parse(req.body);
 
-    const user = await loginUser(validatedData);
+    const result = await loginUser(validatedData);
 
     res.status(200).json({
       success: true,
-      message: "Login successful",
-      data: user,
+      message:
+        "sessionAlreadyActive" in result && result.sessionAlreadyActive
+          ? "Your session is already active. Redirecting you to the dashboard."
+          : "emailOtpRequired" in result && result.emailOtpRequired
+            ? "Enter the 6-digit OTP sent to your registered email"
+            : "Login successful",
+      data: result,
     });
   } catch (error) {
     if (error instanceof Error) {
@@ -155,6 +160,7 @@ export const refreshAccessToken = async (
       userId: user._id.toString(),
       role: user.role,
       organizationId: user.organizationId?.toString(),
+      sessionId: storedToken._id.toString(),
     });
     res.status(200).json({
       success: true,
@@ -171,32 +177,42 @@ export const refreshAccessToken = async (
   }
 };
 
+export const getSessionController = async (
+  req: Request,
+  res: Response,
+): Promise<void> => {
+  if (!req.user) {
+    res.status(401).json({
+      success: false,
+      message: "Authentication required",
+      code: "SESSION_EXPIRED",
+    });
+    return;
+  }
+
+  res.status(200).json({
+    success: true,
+    data: {
+      id: req.user.id,
+      email: req.user.email,
+      role: req.user.role,
+      organizationId: req.user.organizationId,
+    },
+  });
+};
+
 //Logout
 export const logout = async (req: Request, res: Response): Promise<void> => {
   try {
-    const { refreshToken } = req.body;
-
-    if (!refreshToken) {
-      res.status(400).json({
+    if (!req.user) {
+      res.status(401).json({
         success: false,
-        message: "Refresh token is required",
+        message: "Authentication required",
       });
-
       return;
     }
 
-    const result = await RefreshToken.deleteOne({
-      token: refreshToken,
-    });
-
-    if (result.deletedCount === 0) {
-      res.status(404).json({
-        success: false,
-        message: "Refresh token not found",
-      });
-
-      return;
-    }
+    await RefreshToken.deleteMany({ userId: req.user.id });
 
     res.status(200).json({
       success: true,

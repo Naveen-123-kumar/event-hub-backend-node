@@ -3,10 +3,12 @@ import { expireStaleBookings } from "./bookings/booking.service";
 import { env } from "./config/env";
 import { connectDatabase } from "./config/database";
 import { connectMySQL } from "./config/mysql";
+import { verifySmtpConnection } from "./modules/services/email.service";
 
 const startServer = async (): Promise<void> => {
   await connectDatabase();
   await connectMySQL();
+  await verifySmtpConnection();
 
   app.get("/", (req, res) => {
     res.send("EventHub Node Backend is running...");

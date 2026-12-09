@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { authenticate } from "../../middleware/auth.middleware";
 
 import {
   register,
@@ -17,6 +18,7 @@ import {
   googleCallbackController,
   linkedinLoginController,
   linkedinCallbackController,
+  getSessionController,
 } from "./auth.controller";
 
 const router = Router();
@@ -25,7 +27,8 @@ router.post("/register", register);
 router.post("/login", login);
 router.post("/refresh-token", refreshAccessToken);
 router.post("/refresh", refreshAccessToken);
-router.post("/logout", logout);
+router.post("/logout", authenticate, logout);
+router.get("/session", authenticate, getSessionController);
 router.post("/forgot-password", forgotPasswordController);
 router.post("/reset-password", resetPasswordController);
 router.post("/generate-otp", generateOtpController);

@@ -2,7 +2,7 @@ import { NextFunction, Request, Response } from "express";
 import jwt from "jsonwebtoken";
 import { env } from "../config/env";
 import { AccessTokenPayload } from "../utils/jwt";
-import { User } from "../modules/auth/auth.model";
+import { RefreshToken, User } from "../modules/auth/auth.model";
 
 export const authenticate = async (
   req: Request,
@@ -39,6 +39,35 @@ export const authenticate = async (
         message: "User not found",
       });
       return;
+    }
+
+    if (decoded.sessionId) {
+      const activeSession = await RefreshToken.findOne({
+        _id: decoded.sessionId,
+        userId: user._id,
+        expiresAt: { $gt: new Date() },
+      });
+      if (!activeSession) {
+        res.status(401).json({
+          success: false,
+          message: "Session expired or revoked",
+          code: "SESSION_EXPIRED",
+        });
+        return;
+      }
+    } else {
+      const activeSession = await RefreshToken.findOne({
+        userId: user._id,
+        expiresAt: { $gt: new Date() },
+      });
+      if (!activeSession) {
+        res.status(401).json({
+          success: false,
+          message: "Session expired or revoked",
+          code: "SESSION_EXPIRED",
+        });
+        return;
+      }
     }
 
     req.user = {

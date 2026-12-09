@@ -1,6 +1,13 @@
 import bcrypt from "bcrypt";
 import crypto from "crypto";
-import { User, PasswordResetToken, Otp, EmailVerificationToken, RefreshToken } from "./auth.model";
+import {
+  User,
+  PasswordResetToken,
+  Otp,
+  EmailVerificationToken,
+  RefreshToken,
+  type IUser,
+} from "./auth.model";
 import {
   RegisterInput,
   LoginInput,
@@ -45,6 +52,9 @@ export const registerUser = async (data: RegisterInput) => {
     await sendEmailVerificationForUser(user._id.toString(), user.email);
   } catch (error) {
     console.error("Verification email failed", error);
+    await User.deleteOne({ _id: user._id });
+    const detail = error instanceof Error ? error.message : "unknown SMTP error";
+    throw new Error(`Could not send verification email (${detail})`);
   }
 
   return {
@@ -70,46 +80,69 @@ export const sendEmailVerificationForUser = async (userId: string, email: string
   return verifyUrl;
 };
 
-export const loginUser = async (data: LoginInput) => {
-  const { email, password } = data;
+const RESEND_AFTER_SECONDS = 50;
+const otpSendLocks = new Map<string, Promise<unknown>>();
 
+export const loginUser = async (data: LoginInput) => {
+  const email = data.email.toLowerCase().trim();
   const user = await User.findOne({ email });
 
   if (!user) {
     throw new Error("Invalid email or password");
   }
 
-  const isPasswordValid = await bcrypt.compare(password, user.password);
+  const isPasswordValid = await bcrypt.compare(data.password, user.password);
 
   if (!isPasswordValid) {
     throw new Error("Invalid email or password");
   }
 
-  // Verify email before allowing login
   if (!user.isEmailVerified) {
     throw new Error("Email yet to be verified");
   }
 
-  return issueSession(user);
-};
-
-async function issueSession(user: {
-  _id: { toString(): string };
-  role: UserRole;
-  organizationId?: { toString(): string } | null;
-}) {
-  const accessToken = generateAccessToken({
-    userId: user._id.toString(),
-    role: user.role,
-    organizationId: user.organizationId?.toString(),
+  await RefreshToken.deleteMany({
+    userId: user._id,
+    expiresAt: { $lte: new Date() },
   });
 
-  const refreshToken = generateRefreshToken(user._id.toString());
-
-  await RefreshToken.create({
+  const activeSession = await RefreshToken.findOne({
     userId: user._id,
+    expiresAt: { $gt: new Date() },
+  }).sort({ createdAt: -1 });
+
+  if (activeSession) {
+    const session = await issueSession(user);
+    return {
+      sessionAlreadyActive: true as const,
+      email: user.email,
+      ...session,
+    };
+  }
+
+  // Password OK → email-only 6-digit OTP (no session yet, no mobile/SMS)
+  const challenge = await storeAndSendOtp(user, "login");
+  return {
+    emailOtpRequired: true as const,
+    email: user.email,
+    ...challenge,
+  };
+};
+
+async function issueSession(user: IUser) {
+  const userId = user._id;
+  const refreshToken = generateRefreshToken(userId.toString());
+  const storedToken = await RefreshToken.create({
+    userId,
     token: refreshToken,
     expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+  });
+
+  const accessToken = generateAccessToken({
+    userId: userId.toString(),
+    role: user.role,
+    organizationId: user.organizationId?.toString(),
+    sessionId: storedToken._id.toString(),
   });
 
   return {
@@ -118,34 +151,73 @@ async function issueSession(user: {
   };
 }
 
-async function storeAndSendOtp(
-  user: { _id: unknown; email: string },
-  purpose: "verify" | "login",
-) {
-  await Otp.deleteMany({ userId: user._id });
-
-  const otp = Math.floor(100000 + Math.random() * 900000).toString();
-  const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
-
-  await Otp.create({
-    userId: user._id,
-    otp,
-    expiresAt,
-    attempts: 0,
-  });
-
-  try {
-    if (purpose === "login") {
-      await sendLoginOtpEmail(user.email, otp);
-    } else {
-      await sendVerificationOtpEmail(user.email, otp);
-    }
-  } catch (error) {
-    console.error("OTP email failed", error);
+async function storeAndSendOtp(user: IUser, purpose: "verify" | "login") {
+  const userId = user._id.toString();
+  const existingLock = otpSendLocks.get(userId);
+  if (existingLock) {
+    return existingLock as Promise<{
+      expiresAt: Date;
+      resendAfterSeconds: number;
+    }>;
   }
 
-  console.log(`OTP for ${user.email}: ${otp}`);
-  return { expiresAt };
+  const operation = (async () => {
+    const now = new Date();
+    const existingOtp = await Otp.findOne({ userId: user._id });
+
+    if (
+      existingOtp &&
+      existingOtp.expiresAt > now &&
+      existingOtp.updatedAt &&
+      now.getTime() - existingOtp.updatedAt.getTime() < RESEND_AFTER_SECONDS * 1000
+    ) {
+      return {
+        expiresAt: existingOtp.expiresAt,
+        resendAfterSeconds: Math.max(
+          1,
+          RESEND_AFTER_SECONDS -
+            Math.floor((now.getTime() - existingOtp.updatedAt.getTime()) / 1000),
+        ),
+      };
+    }
+
+    await Otp.deleteMany({ userId: user._id });
+
+    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
+
+    await Otp.create({
+      userId: user._id,
+      otp,
+      expiresAt,
+      attempts: 0,
+    });
+
+    try {
+      if (purpose === "login") {
+        await sendLoginOtpEmail(user.email, otp);
+      } else {
+        await sendVerificationOtpEmail(user.email, otp);
+      }
+    } catch (error) {
+      console.error("OTP email failed", error);
+      await Otp.deleteMany({ userId: user._id });
+      const detail = error instanceof Error ? error.message : "unknown SMTP error";
+      throw new Error(`Could not send OTP email (${detail})`);
+    }
+
+    return {
+      expiresAt,
+      resendAfterSeconds: RESEND_AFTER_SECONDS,
+    };
+  })();
+
+  otpSendLocks.set(userId, operation);
+  try {
+    return await operation;
+  } finally {
+    otpSendLocks.delete(userId);
+  }
 }
 
 export const forgotPassword = async (
@@ -232,7 +304,8 @@ export const generateOtp = async (data: GenerateOtpInput) => {
 };
 
 export const requestLoginOtp = async (data: GenerateOtpInput) => {
-  const user = await User.findOne({ email: data.email });
+  const email = data.email.toLowerCase().trim();
+  const user = await User.findOne({ email });
 
   if (!user) {
     throw new Error("No account for that email");
@@ -242,11 +315,17 @@ export const requestLoginOtp = async (data: GenerateOtpInput) => {
     throw new Error("Email yet to be verified");
   }
 
-  return storeAndSendOtp(user, "login");
+  const challenge = await storeAndSendOtp(user, "login");
+  return {
+    emailOtpRequired: true as const,
+    email: user.email,
+    ...challenge,
+  };
 };
 
 export const loginWithOtp = async (data: ValidateOtpInput) => {
-  const user = await User.findOne({ email: data.email });
+  const email = data.email.toLowerCase().trim();
+  const user = await User.findOne({ email });
 
   if (!user) {
     throw new Error("Invalid OTP");
@@ -256,12 +335,13 @@ export const loginWithOtp = async (data: ValidateOtpInput) => {
     throw new Error("Email yet to be verified");
   }
 
-  await validateOtp(data);
+  await validateOtp({ ...data, email });
   return issueSession(user);
 };
 
 export const validateOtp = async (data: ValidateOtpInput) => {
-  const { email, otp } = data;
+  const email = data.email.toLowerCase().trim();
+  const otp = data.otp;
 
   const user = await User.findOne({ email });
 
@@ -463,18 +543,6 @@ export const completeSocialLogin = async (input: {
     await user.save();
   }
 
-  const accessToken = generateAccessToken({
-    userId: user._id.toString(),
-    role: user.role,
-    organizationId: user.organizationId?.toString(),
-  });
-  const refreshToken = generateRefreshToken(user._id.toString());
-
-  await RefreshToken.create({
-    userId: user._id,
-    token: refreshToken,
-    expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
-  });
-
-  return { accessToken, refreshToken, email: user.email };
+  const session = await issueSession(user);
+  return { ...session, email: user.email };
 };

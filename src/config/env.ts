@@ -9,12 +9,17 @@ export const env = {
 
   jwtSecret: process.env.JWT_SECRET || "",
 
-  emailHost: process.env.EMAIL_HOST || "",
+  // Gmail App Passwords are often pasted with spaces; strip them.
+  emailHost: (process.env.EMAIL_HOST || "").trim().replace(/^["']|["']$/g, ""),
   emailPort: Number(process.env.EMAIL_PORT) || 587,
-  emailUser: process.env.EMAIL_USER || "",
-  emailPassword: process.env.EMAIL_PASSWORD || "",
-  emailFrom: process.env.EMAIL_FROM || "",
+  emailUser: (process.env.EMAIL_USER || "").trim().replace(/^["']|["']$/g, ""),
+  emailPassword: (process.env.EMAIL_PASSWORD || "")
+    .trim()
+    .replace(/^["']|["']$/g, "")
+    .replace(/\s+/g, ""),
+  emailFrom: (process.env.EMAIL_FROM || "").trim().replace(/^["']|["']$/g, ""),
 
+  nodeEnv: process.env.NODE_ENV || "development",
   frontendUrl: process.env.FRONTEND_URL || "http://localhost:3000",
 
   // Google

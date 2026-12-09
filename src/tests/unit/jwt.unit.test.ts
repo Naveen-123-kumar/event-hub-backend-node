@@ -11,10 +11,12 @@ describe("jwt helpers", () => {
     const token = generateAccessToken({
       userId: "64b7f3c2a1d4e5f678901234",
       role: UserRole.CUSTOMER,
+      sessionId: "64b7f3c2a1d4e5f678901235",
     });
-    const decoded = jwt.verify(token, env.jwtSecret) as { userId: string; role: string };
+    const decoded = jwt.verify(token, env.jwtSecret) as { userId: string; role: string; sessionId?: string };
     assert.equal(decoded.userId, "64b7f3c2a1d4e5f678901234");
     assert.equal(decoded.role, UserRole.CUSTOMER);
+    assert.equal(decoded.sessionId, "64b7f3c2a1d4e5f678901235");
   });
 
   it("signs a refresh token that carries only the user id", () => {

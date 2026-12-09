@@ -1,4 +1,5 @@
 import jwt from "jsonwebtoken";
+import { randomUUID } from "node:crypto";
 
 import { env } from "../config/env";
 import { UserRole } from "../modules/auth/auth.types";
@@ -7,6 +8,7 @@ export interface AccessTokenPayload {
   userId: string;
   role: UserRole;
   organizationId?: string;
+  sessionId?: string;
 }
 
 interface RefreshTokenPayload {
@@ -27,6 +29,7 @@ export const generateRefreshToken = (userId: string): string => {
     env.jwtSecret,
     {
       expiresIn: "1d",
+      jwtid: randomUUID(),
     },
   );
 };

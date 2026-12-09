@@ -7,16 +7,7 @@ import { UserRole } from "../modules/auth/auth.types";
 const createSuperAdmin = async (): Promise<void> => {
   try {
     await connectDatabase();
-    const existingSuperAdmin = await User.findOne({
-      role: UserRole.SUPER_ADMIN,
-    });
-
-    if (existingSuperAdmin) {
-      console.log("Super Admin already exists.");
-      process.exit(0);
-    }
-
-    const email = process.env.SUPER_ADMIN_EMAIL;
+    const email = process.env.SUPER_ADMIN_EMAIL?.toLowerCase().trim();
     const password = process.env.SUPER_ADMIN_PASSWORD;
 
     if (!email || !password) {
@@ -26,6 +17,36 @@ const createSuperAdmin = async (): Promise<void> => {
     }
 
     const hashedPassword = await bcrypt.hash(password, 12);
+    const configuredSuperAdmin = await User.findOne({ email });
+
+    if (configuredSuperAdmin) {
+      configuredSuperAdmin.password = hashedPassword;
+      configuredSuperAdmin.isEmailVerified = true;
+      configuredSuperAdmin.authProvider = "local";
+      configuredSuperAdmin.providerId = undefined;
+      configuredSuperAdmin.role = UserRole.SUPER_ADMIN;
+      configuredSuperAdmin.organizationId = null;
+      await configuredSuperAdmin.save();
+      console.log("Super Admin updated successfully.");
+      process.exit(0);
+    }
+
+    const existingSuperAdmin = await User.findOne({
+      role: UserRole.SUPER_ADMIN,
+    });
+
+    if (existingSuperAdmin) {
+      existingSuperAdmin.email = email;
+      existingSuperAdmin.password = hashedPassword;
+      existingSuperAdmin.isEmailVerified = true;
+      existingSuperAdmin.authProvider = "local";
+      existingSuperAdmin.providerId = undefined;
+      existingSuperAdmin.organizationId = null;
+      await existingSuperAdmin.save();
+      console.log("Super Admin updated successfully.");
+      process.exit(0);
+    }
+
     await User.create({
       email,
       password: hashedPassword,
