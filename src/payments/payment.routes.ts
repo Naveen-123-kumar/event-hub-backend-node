@@ -1,10 +1,36 @@
 import { Router } from "express";
-import { createPayment, handlePaymentWebhook, verifyPayment } from "./payment.controller";
+import {
+  createPayment,
+  handlePaymentWebhook,
+  verifyPayment,
+  listPlatformPaymentsController,
+  listPaymentRefundsController,
+  refundPaymentController,
+} from "./payment.controller";
 import { authenticate } from "../middleware/auth.middleware";
 import { authorize } from "../middleware/authorization.middleware";
 import { Permission } from "../modules/auth/auth.types";
 
 const router = Router();
+
+router.get(
+  "/",
+  authenticate,
+  authorize(Permission.PAYMENT_VIEW),
+  listPlatformPaymentsController,
+);
+router.get(
+  "/:paymentId/refunds",
+  authenticate,
+  authorize(Permission.PAYMENT_VIEW),
+  listPaymentRefundsController,
+);
+router.post(
+  "/:paymentId/refunds",
+  authenticate,
+  authorize(Permission.PAYMENT_MANAGE),
+  refundPaymentController,
+);
 
 router.post(
   "/create",

@@ -23,3 +23,6 @@ PATCH /api/bookings/:bookingId/cancel
 POST /api/payments/create
 POST /api/payments/verify
 POST /api/payments/webhook
+
+On startup, the backend verifies MySQL and creates either payment table if it
+is missing. Existing tables are not altered automatically.

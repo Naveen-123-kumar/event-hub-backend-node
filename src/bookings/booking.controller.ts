@@ -61,11 +61,8 @@ export const listBookingsController = async (req: Request, res: Response) => {
     if (!req.user) {
       return res.status(401).json({ success: false, message: "Unauthorized" });
     }
-    const scoped =
-      req.user.role === UserRole.SUPER_ADMIN || req.user.role === UserRole.SUPPORT_AGENT
-        ? undefined
-        : req.user.organizationId;
-    if (!scoped && req.user.role !== UserRole.SUPER_ADMIN && req.user.role !== UserRole.SUPPORT_AGENT) {
+    const scoped = req.user.role === UserRole.SUPER_ADMIN ? undefined : req.user.organizationId;
+    if (!scoped && req.user.role !== UserRole.SUPER_ADMIN) {
       return res.status(403).json({ success: false, message: "Organization access required" });
     }
     const result = await listBookings({

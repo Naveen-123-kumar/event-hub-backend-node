@@ -55,14 +55,18 @@ export const updateOrganizationSchema = z.object({
 
   logo: z.string().url("Logo must be a valid URL").optional(),
 
-  status: z
-    .enum(
-      Object.values(OrganizationStatus) as [
-        OrganizationStatus,
-        ...OrganizationStatus[],
-      ],
-    )
-    .optional(),
+});
+
+export const updateOrganizationStatusSchema = z.object({
+  status: z.enum(Object.values(OrganizationStatus) as [OrganizationStatus, ...OrganizationStatus[]]),
+  reason: z.string().trim().min(5).max(500).optional(),
+}).superRefine((data, ctx) => {
+  if (
+    [OrganizationStatus.REJECTED, OrganizationStatus.SUSPENDED, OrganizationStatus.INACTIVE].includes(data.status) &&
+    !data.reason
+  ) {
+    ctx.addIssue({ code: "custom", path: ["reason"], message: "A reason is required for this status" });
+  }
 });
 
 export const organizationIdSchema = z.object({

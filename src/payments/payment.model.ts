@@ -1,4 +1,4 @@
-import { Table, Column, Model, DataType, Index } from "sequelize-typescript";
+import { Table, Column, Model, DataType } from "sequelize-typescript";
 
 export enum PaymentStatus {
   CREATED = "created",
@@ -34,9 +34,9 @@ export class Payment extends Model {
    * We don't create a MySQL foreign key because
    * the booking is stored in MongoDB.
    */
-  @Index
   @Column({
     type: DataType.STRING(100),
+    field: "booking_id",
     allowNull: false,
   })
   declare bookingId: string;
@@ -45,11 +45,10 @@ export class Payment extends Model {
    * Razorpay Order ID
    * Example: order_ABC123
    */
-  @Index({
-    unique: true,
-  })
   @Column({
     type: DataType.STRING(100),
+    field: "razorpay_order_id",
+    unique: true,
     allowNull: false,
   })
   declare razorpayOrderId: string;
@@ -58,20 +57,14 @@ export class Payment extends Model {
    * Razorpay Payment ID
    * Example: pay_ABC123
    */
-  @Index({
-    unique: true,
-  })
   @Column({
     type: DataType.STRING(100),
+    field: "razorpay_payment_id",
     allowNull: true,
   })
   declare razorpayPaymentId: string | null;
 
-  /**
-   * Amount stored in smallest currency unit.
-   * Example:
-   * ₹500 = 50000 paise
-   */
+  /** Amount stored in rupees; Razorpay requests convert it to paise. */
   @Column({
     type: DataType.BIGINT,
     allowNull: false,
@@ -80,6 +73,7 @@ export class Payment extends Model {
 
   @Column({
     type: DataType.STRING(3),
+    field: "currency",
     allowNull: false,
     defaultValue: "INR",
   })
@@ -94,6 +88,7 @@ export class Payment extends Model {
 
   @Column({
     type: DataType.ENUM(...Object.values(PaymentMethod)),
+    field: "payment_method",
     allowNull: true,
   })
   declare paymentMethod: PaymentMethod | null;
@@ -104,6 +99,7 @@ export class Payment extends Model {
    */
   @Column({
     type: DataType.TEXT,
+    field: "failure_reason",
     allowNull: true,
   })
   declare failureReason: string | null;
@@ -114,6 +110,7 @@ export class Payment extends Model {
    */
   @Column({
     type: DataType.JSON,
+    field: "gateway_response",
     allowNull: true,
   })
   declare gatewayResponse: Record<string, unknown> | null;
@@ -123,6 +120,7 @@ export class Payment extends Model {
    */
   @Column({
     type: DataType.DATE,
+    field: "paid_at",
     allowNull: true,
   })
   declare paidAt: Date | null;
@@ -132,6 +130,7 @@ export class Payment extends Model {
    */
   @Column({
     type: DataType.DATE,
+    field: "refunded_at",
     allowNull: true,
   })
   declare refundedAt: Date | null;

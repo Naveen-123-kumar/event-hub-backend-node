@@ -1,4 +1,4 @@
-import { Table, Column, Model, DataType, Index } from "sequelize-typescript";
+import { Table, Column, Model, DataType } from "sequelize-typescript";
 
 export enum WebhookStatus {
   PROCESSING = "processing",
@@ -23,17 +23,17 @@ export class PaymentWebhookEvent extends Model {
    *
    * This must be unique for idempotency.
    */
-  @Index({
-    unique: true,
-  })
   @Column({
     type: DataType.STRING(150),
+    field: "event_id",
+    unique: true,
     allowNull: false,
   })
   declare eventId: string;
 
   @Column({
     type: DataType.STRING(100),
+    field: "event_type",
     allowNull: false,
   })
   declare eventType: string;
@@ -53,6 +53,7 @@ export class PaymentWebhookEvent extends Model {
 
   @Column({
     type: DataType.TEXT,
+    field: "error_message",
     allowNull: true,
   })
   declare errorMessage: string | null;
@@ -66,6 +67,7 @@ export class PaymentWebhookEvent extends Model {
 
   @Column({
     type: DataType.DATE,
+    field: "processed_at",
     allowNull: true,
   })
   declare processedAt: Date | null;

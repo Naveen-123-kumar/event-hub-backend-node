@@ -6,23 +6,33 @@ export enum UserRole {
   SUPPORT_AGENT = "support_agent",
 }
 
+export enum AccountStatus {
+  ACTIVE = "active",
+  BLOCKED = "blocked",
+}
+
 export enum Permission {
   ORGANIZATION_CREATE = "organization:create",
   ORGANIZATION_VIEW = "organization:view",
   ORGANIZATION_UPDATE = "organization:update",
   ORGANIZATION_DELETE = "organization:delete",
+  ORGANIZATION_LIFECYCLE_MANAGE = "organization:lifecycle_manage",
 
   USER_CREATE = "user:create",
   USER_VIEW = "user:view",
   USER_UPDATE = "user:update",
   USER_DELETE = "user:delete",
   USER_ASSIGN_ROLE = "user:assign_role",
+  USER_MANAGE_STATUS = "user:manage_status",
+  ROLE_VIEW = "role:view",
 
   EVENT_CREATE = "event:create",
   EVENT_VIEW = "event:view",
   EVENT_UPDATE = "event:update",
   EVENT_DELETE = "event:delete",
   EVENT_PUBLISH = "event:publish",
+  EVENT_REPORT_CREATE = "event:report_create",
+  EVENT_MODERATE = "event:moderate",
 
   TICKET_CREATE = "ticket:create",
   TICKET_VIEW = "ticket:view",
@@ -47,4 +57,10 @@ export enum Permission {
 
   SUPPORT_VIEW = "support:view",
   SUPPORT_MANAGE = "support:manage",
+  SUPPORT_CREATE = "support:create",
+
+  AUDIT_VIEW = "audit:view",
+  SETTINGS_VIEW = "settings:view",
+  SETTINGS_MANAGE = "settings:manage",
+  NOTIFICATION_MANAGE = "notification:manage",
 }

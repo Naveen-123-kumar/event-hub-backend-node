@@ -10,6 +10,7 @@ import {
   getOrganizationController,
   getOrganizationsController,
   updateOrganizationController,
+  updateOrganizationStatusController,
 } from "./organization.controller";
 
 const router = Router();
@@ -42,6 +43,13 @@ router.patch(
   authorize(Permission.ORGANIZATION_UPDATE),
   requireOrganizationAccess,
   updateOrganizationController,
+);
+
+router.patch(
+  "/:organizationId/status",
+  authenticate,
+  authorize(Permission.ORGANIZATION_LIFECYCLE_MANAGE),
+  updateOrganizationStatusController,
 );
 
 router.delete(

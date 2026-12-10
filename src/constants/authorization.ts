@@ -9,18 +9,22 @@ export const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     Permission.ORGANIZATION_VIEW,
     Permission.ORGANIZATION_UPDATE,
     Permission.ORGANIZATION_DELETE,
+    Permission.ORGANIZATION_LIFECYCLE_MANAGE,
 
     Permission.USER_CREATE,
     Permission.USER_VIEW,
     Permission.USER_UPDATE,
     Permission.USER_DELETE,
     Permission.USER_ASSIGN_ROLE,
+    Permission.USER_MANAGE_STATUS,
+    Permission.ROLE_VIEW,
 
     Permission.EVENT_CREATE,
     Permission.EVENT_VIEW,
     Permission.EVENT_UPDATE,
     Permission.EVENT_DELETE,
     Permission.EVENT_PUBLISH,
+    Permission.EVENT_MODERATE,
 
     Permission.TICKET_VIEW,
 
@@ -40,6 +44,11 @@ export const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
 
     Permission.SUPPORT_VIEW,
     Permission.SUPPORT_MANAGE,
+    Permission.SUPPORT_CREATE,
+    Permission.AUDIT_VIEW,
+    Permission.SETTINGS_VIEW,
+    Permission.SETTINGS_MANAGE,
+    Permission.NOTIFICATION_MANAGE,
   ],
 
   [UserRole.ORGANIZATION_ADMIN]: [
@@ -73,6 +82,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
 
     Permission.SUPPORT_VIEW,
     Permission.SUPPORT_MANAGE,
+    Permission.SUPPORT_CREATE,
   ],
 
   [UserRole.EVENT_MANAGER]: [
@@ -87,10 +97,12 @@ export const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     Permission.TICKET_DELETE,
 
     Permission.REGISTRATION_VIEW,
+    Permission.SUPPORT_CREATE,
   ],
 
   [UserRole.CUSTOMER]: [
     Permission.EVENT_VIEW,
+    Permission.EVENT_REPORT_CREATE,
     Permission.TICKET_VIEW,
     Permission.BOOKING_CREATE,
     Permission.BOOKING_VIEW_OWN,
@@ -108,5 +120,6 @@ export const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     Permission.PAYMENT_VIEW,
     Permission.SUPPORT_VIEW,
     Permission.SUPPORT_MANAGE,
+    Permission.SUPPORT_CREATE,
   ],
 };

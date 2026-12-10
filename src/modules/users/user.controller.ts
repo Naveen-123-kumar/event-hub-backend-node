@@ -17,6 +17,16 @@ import {
   updateUserRole,
   updateUserStatus,
 } from "./user.service";
+import { recordAuditEvent } from "../../audit/audit.service";
+
+function auditOrganizationId(value: unknown): string | undefined {
+  if (value === null || value === undefined) return undefined;
+  if (typeof value === "object" && "_id" in value) {
+    const id = value._id;
+    return id === null || id === undefined ? undefined : String(id);
+  }
+  return String(value);
+}
 
 export const createOrganizationAdminController = async (
   req: Request,
@@ -31,7 +41,21 @@ export const createOrganizationAdminController = async (
     }
 
     const data = createOrganizationAdminSchema.parse(req.body);
-    const user = await createOrganizationAdmin(data);
+    const user = await createOrganizationAdmin(data, {
+      userId: req.user.id,
+      role: req.user.role,
+      organizationId: req.user.organizationId,
+    });
+    await recordAuditEvent({
+      actor: req.user,
+      action: "user.organization_admin_created",
+      targetType: "user",
+      targetId: String(user.id),
+      organizationId: data.organizationId,
+      metadata: { role: user.role },
+      requestId: req.header("x-request-id"),
+      ipAddress: req.ip,
+    });
     return res.status(201).json({
       success: true,
       message: "Organization Admin created successfully",
@@ -122,7 +146,21 @@ export const updateUserController = async (req: Request, res: Response) => {
 
     const data = updateUserSchema.parse(req.body);
 
-    const user = await updateUser(userId, data);
+    const user = await updateUser(userId, data, {
+      userId: req.user.id,
+      role: req.user.role,
+      organizationId: req.user.organizationId,
+    });
+    await recordAuditEvent({
+      actor: req.user,
+      action: "user.updated",
+      targetType: "user",
+      targetId: userId,
+      organizationId: auditOrganizationId(user.organizationId),
+      metadata: { fields: Object.keys(data) },
+      requestId: req.header("x-request-id"),
+      ipAddress: req.ip,
+    });
 
     return res.status(200).json({
       success: true,
@@ -150,7 +188,21 @@ export const updateUserRoleController = async (req: Request, res: Response) => {
 
     const data = updateUserRoleSchema.parse(req.body);
 
-    const user = await updateUserRole(userId, data);
+    const user = await updateUserRole(userId, data, {
+      userId: req.user.id,
+      role: req.user.role,
+      organizationId: req.user.organizationId,
+    });
+    await recordAuditEvent({
+      actor: req.user,
+      action: "user.role_updated",
+      targetType: "user",
+      targetId: userId,
+      organizationId: auditOrganizationId(user.organizationId),
+      metadata: { role: user.role },
+      requestId: req.header("x-request-id"),
+      ipAddress: req.ip,
+    });
 
     return res.status(200).json({
       success: true,
@@ -182,7 +234,25 @@ export const updateUserStatusController = async (
 
     const data = updateUserStatusSchema.parse(req.body);
 
-    const user = await updateUserStatus(userId, data);
+    const user = await updateUserStatus(userId, data, {
+      userId: req.user.id,
+      role: req.user.role,
+      organizationId: req.user.organizationId,
+    });
+    await recordAuditEvent({
+      actor: req.user,
+      action: data.accountStatus === "blocked" ? "user.blocked" : "user.status_updated",
+      targetType: "user",
+      targetId: userId,
+      organizationId: auditOrganizationId(user.organizationId),
+      reason: data.reason,
+      metadata: {
+        accountStatus: user.accountStatus,
+        isEmailVerified: user.isEmailVerified,
+      },
+      requestId: req.header("x-request-id"),
+      ipAddress: req.ip,
+    });
 
     return res.status(200).json({
       success: true,
@@ -208,6 +278,15 @@ export const deleteOwnAccountController = async (req: Request, res: Response) =>
     }
 
     await deleteUser(req.user.id);
+    await recordAuditEvent({
+      actor: req.user,
+      action: "user.self_deleted",
+      targetType: "user",
+      targetId: req.user.id,
+      organizationId: req.user.organizationId,
+      requestId: req.header("x-request-id"),
+      ipAddress: req.ip,
+    });
 
     return res.status(200).json({
       success: true,
@@ -232,7 +311,20 @@ export const deleteUserController = async (req: Request, res: Response) => {
 
     const { userId } = userIdSchema.parse(req.params);
 
-    await deleteUser(userId);
+    await deleteUser(userId, {
+      userId: req.user.id,
+      role: req.user.role,
+      organizationId: req.user.organizationId,
+    });
+    await recordAuditEvent({
+      actor: req.user,
+      action: "user.deleted",
+      targetType: "user",
+      targetId: userId,
+      organizationId: req.user.organizationId,
+      requestId: req.header("x-request-id"),
+      ipAddress: req.ip,
+    });
 
     return res.status(200).json({
       success: true,

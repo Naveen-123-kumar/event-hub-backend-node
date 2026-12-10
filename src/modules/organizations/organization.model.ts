@@ -11,6 +11,9 @@ export interface IOrganization extends Document {
   logo?: string;
 
   status: OrganizationStatus;
+  statusReason?: string;
+  reviewedBy?: Types.ObjectId;
+  reviewedAt?: Date;
 
   createdBy: Types.ObjectId;
   updatedBy?: Types.ObjectId;
@@ -61,6 +64,18 @@ const organizationSchema = new Schema<IOrganization>(
       enum: Object.values(OrganizationStatus),
       default: OrganizationStatus.ACTIVE,
       required: true,
+    },
+    statusReason: {
+      type: String,
+      trim: true,
+      maxlength: 500,
+    },
+    reviewedBy: {
+      type: Schema.Types.ObjectId,
+      ref: "User",
+    },
+    reviewedAt: {
+      type: Date,
     },
 
     createdBy: {

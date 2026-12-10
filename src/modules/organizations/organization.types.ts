@@ -1,6 +1,9 @@
 export enum OrganizationStatus {
+  PENDING = "pending",
   ACTIVE = "active",
   INACTIVE = "inactive",
+  REJECTED = "rejected",
+  SUSPENDED = "suspended",
 }
 
 export interface CreateOrganizationInput {
@@ -20,4 +23,5 @@ export interface UpdateOrganizationInput {
   phone?: string;
   logo?: string;
   status?: OrganizationStatus;
+  statusReason?: string;
 }

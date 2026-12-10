@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { UserRole } from "../auth/auth.types";
+import { AccountStatus } from "../auth/auth.types";
 
 export const createOrganizationAdminSchema = z.object({
   email: z.string().trim().email("Invalid email address"),
@@ -49,5 +50,11 @@ export const updateUserRoleSchema = z.object({
 });
 
 export const updateUserStatusSchema = z.object({
-  isEmailVerified: z.boolean(),
+  accountStatus: z.nativeEnum(AccountStatus).optional(),
+  isEmailVerified: z.boolean().optional(),
+  reason: z.string().trim().min(5).max(500).optional(),
+}).refine((value) => value.accountStatus !== undefined || value.isEmailVerified !== undefined, {
+  message: "Provide an account status or email verification value",
+}).refine((value) => value.accountStatus !== AccountStatus.BLOCKED || Boolean(value.reason), {
+  message: "A reason is required when blocking an account",
 });

@@ -16,9 +16,31 @@ import {
   setEventStatusController,
   unpublishEventController,
   updateEventController,
+  reportEventController,
+  listEventReportsController,
+  reviewEventReportController,
 } from "./event.controller";
 
 const router = Router();
+
+router.post(
+  "/:eventId/reports",
+  authenticate,
+  authorize(Permission.EVENT_REPORT_CREATE),
+  reportEventController,
+);
+router.get(
+  "/reports",
+  authenticate,
+  authorize(Permission.EVENT_MODERATE),
+  listEventReportsController,
+);
+router.patch(
+  "/reports/:reportId",
+  authenticate,
+  authorize(Permission.EVENT_MODERATE),
+  reviewEventReportController,
+);
 
 router.post(
   "/",

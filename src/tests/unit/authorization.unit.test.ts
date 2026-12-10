@@ -74,4 +74,34 @@ describe("authorize", () => {
     authorize(Permission.BOOKING_CREATE)({} as Request, res as unknown as Response, () => undefined);
     assert.equal(res.statusCode, 401);
   });
+
+  it("reserves platform-wide administration permissions for Super Admin", () => {
+    const permissions = [
+      Permission.ORGANIZATION_LIFECYCLE_MANAGE,
+      Permission.USER_MANAGE_STATUS,
+      Permission.PAYMENT_MANAGE,
+      Permission.AUDIT_VIEW,
+      Permission.SETTINGS_MANAGE,
+      Permission.NOTIFICATION_MANAGE,
+      Permission.ROLE_VIEW,
+    ];
+
+    for (const permission of permissions) {
+      const superAdminResponse = mockResponse();
+      authorize(permission)(
+        { user: { id: "admin", email: "admin@example.com", role: UserRole.SUPER_ADMIN } } as Request,
+        superAdminResponse as unknown as Response,
+        () => undefined,
+      );
+      assert.equal(superAdminResponse.statusCode, 200, `Super Admin should have ${permission}`);
+
+      const organizationAdminResponse = mockResponse();
+      authorize(permission)(
+        { user: { id: "org-admin", email: "org@example.com", role: UserRole.ORGANIZATION_ADMIN } } as Request,
+        organizationAdminResponse as unknown as Response,
+        () => undefined,
+      );
+      assert.equal(organizationAdminResponse.statusCode, 403, `Organization Admin must not have ${permission}`);
+    }
+  });
 });

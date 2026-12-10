@@ -27,7 +27,20 @@ export const generateOtpSchema = z.object({
 
 export const validateOtpSchema = z.object({
   email: z.string().email("Invalid email address"),
+  password: z.string().min(1, "Password is required").optional(),
 
+  otp: z
+    .string()
+    .length(6, "OTP must be 6 digits")
+    .regex(/^\d+$/, "OTP must contain only numbers"),
+});
+
+export const loginOtpRequestSchema = z.object({
+  email: z.string().email("Invalid email address"),
+  password: z.string().min(1, "Password is required"),
+});
+
+export const loginOtpVerifySchema = loginOtpRequestSchema.extend({
   otp: z
     .string()
     .length(6, "OTP must be 6 digits")
@@ -54,4 +67,5 @@ export type ForgotPasswordInput = z.infer<typeof forgotPasswordSchema>;
 export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;
 export type GenerateOtpInput = z.infer<typeof generateOtpSchema>;
 export type ValidateOtpInput = z.infer<typeof validateOtpSchema>;
+export type LoginOtpRequestInput = z.infer<typeof loginOtpRequestSchema>;
 export type VerifyEmailInput = z.infer<typeof verifyEmailSchema>;

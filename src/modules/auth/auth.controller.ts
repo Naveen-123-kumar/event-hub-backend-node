@@ -6,6 +6,8 @@ import {
   resetPasswordSchema,
   generateOtpSchema,
   validateOtpSchema,
+  loginOtpRequestSchema,
+  loginOtpVerifySchema,
   verifyEmailSchema,
 } from "./auth.validation";
 
@@ -30,10 +32,11 @@ import {
 } from "./linkedin.service";
 
 import jwt from "jsonwebtoken";
-import { RefreshToken, User } from "./auth.model";
+import crypto from "crypto";
+import { OAuthCode, OAuthState, RefreshToken, User } from "./auth.model";
 import { google } from "googleapis";
 import { env } from "../../config/env";
-import { generateAccessToken } from "../../utils/jwt";
+import { generateAccessToken, generateRefreshToken } from "../../utils/jwt";
 import { getGoogleAuthUrl } from "./google.service";
 
 //Registration
@@ -116,8 +119,9 @@ export const refreshAccessToken = async (
       return;
     }
 
+    const tokenHash = crypto.createHash("sha256").update(refreshToken).digest("hex");
     const storedToken = await RefreshToken.findOne({
-      token: refreshToken,
+      token: tokenHash,
     });
 
     if (!storedToken) {
@@ -142,6 +146,19 @@ export const refreshAccessToken = async (
       return;
     }
 
+    if (storedToken.revokedAt || storedToken.replacedByTokenId) {
+      await RefreshToken.updateMany(
+        { familyId: storedToken.familyId },
+        { $set: { revokedAt: new Date() } },
+      );
+      res.status(401).json({
+        success: false,
+        message: "Refresh token reuse detected",
+        code: "SESSION_REVOKED",
+      });
+      return;
+    }
+
     const decoded = jwt.verify(refreshToken, env.jwtSecret) as {
       userId: string;
     };
@@ -155,18 +172,42 @@ export const refreshAccessToken = async (
 
       return;
     }
+    if (user.accountStatus === "blocked") {
+      res.status(401).json({
+        success: false,
+        message: "Account is blocked",
+        code: "ACCOUNT_BLOCKED",
+      });
+      return;
+    }
+
+    const replacementRefreshToken = generateRefreshToken(decoded.userId);
+    const replacement = await RefreshToken.create({
+      userId: user._id,
+      token: crypto
+        .createHash("sha256")
+        .update(replacementRefreshToken)
+        .digest("hex"),
+      familyId: storedToken.familyId,
+      sessionId: storedToken.sessionId,
+      expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+    });
+
+    storedToken.replacedByTokenId = replacement._id;
+    await storedToken.save();
 
     const accessToken = generateAccessToken({
       userId: user._id.toString(),
       role: user.role,
       organizationId: user.organizationId?.toString(),
-      sessionId: storedToken._id.toString(),
+      sessionId: storedToken.sessionId,
     });
     res.status(200).json({
       success: true,
       message: "Access token refreshed successfully",
       data: {
         accessToken,
+        refreshToken: replacementRefreshToken,
       },
     });
   } catch (error) {
@@ -197,6 +238,38 @@ export const getSessionController = async (
       email: req.user.email,
       role: req.user.role,
       organizationId: req.user.organizationId,
+    },
+  });
+};
+
+export const exchangeOAuthCodeController = async (
+  req: Request,
+  res: Response,
+): Promise<void> => {
+  const code = typeof req.body?.code === "string" ? req.body.code : "";
+  if (!code) {
+    res.status(400).json({ success: false, message: "OAuth code is required" });
+    return;
+  }
+
+  const codeHash = crypto.createHash("sha256").update(code).digest("hex");
+  const exchange = await OAuthCode.findOneAndDelete({
+    code: codeHash,
+    expiresAt: { $gt: new Date() },
+  });
+  if (!exchange) {
+    res.status(401).json({
+      success: false,
+      message: "OAuth code is invalid or expired",
+    });
+    return;
+  }
+
+  res.status(200).json({
+    success: true,
+    data: {
+      accessToken: exchange.accessToken,
+      refreshToken: exchange.refreshToken,
     },
   });
 };
@@ -281,7 +354,7 @@ export const resetPasswordController = async (req: Request, res: Response) => {
 
 export const requestLoginOtpController = async (req: Request, res: Response): Promise<void> => {
   try {
-    const validatedData = generateOtpSchema.parse(req.body);
+    const validatedData = loginOtpRequestSchema.parse(req.body);
     const result = await requestLoginOtp(validatedData);
     res.status(200).json({
       success: true,
@@ -298,7 +371,7 @@ export const requestLoginOtpController = async (req: Request, res: Response): Pr
 
 export const loginWithOtpController = async (req: Request, res: Response): Promise<void> => {
   try {
-    const validatedData = validateOtpSchema.parse(req.body);
+    const validatedData = loginOtpVerifySchema.parse(req.body);
     const session = await loginWithOtp(validatedData);
     res.status(200).json({
       success: true,
@@ -424,13 +497,19 @@ export const verifyEmailController = async (
   }
 };
 
-function oauthFrontendRedirect(
+async function oauthFrontendRedirect(
   res: Response,
   tokens: { accessToken: string; refreshToken: string },
 ) {
+  const code = crypto.randomBytes(32).toString("hex");
+  await OAuthCode.create({
+    code: crypto.createHash("sha256").update(code).digest("hex"),
+    accessToken: tokens.accessToken,
+    refreshToken: tokens.refreshToken,
+    expiresAt: new Date(Date.now() + 60_000),
+  });
   const url = new URL("/oauth-success", env.frontendUrl);
-  url.searchParams.set("token", tokens.accessToken);
-  url.searchParams.set("refresh", tokens.refreshToken);
+  url.searchParams.set("code", code);
   return res.redirect(url.toString());
 }
 
@@ -441,9 +520,23 @@ function oauthErrorRedirect(res: Response, message: string) {
 }
 
 //Google Auth 2.0
-export const googleLoginController = (_req: Request, res: Response) => {
+export const googleLoginController = async (_req: Request, res: Response) => {
   try {
-    const authUrl = getGoogleAuthUrl();
+    const state = crypto.randomBytes(32).toString("hex");
+    const nonce = crypto.randomBytes(32).toString("hex");
+    const codeVerifier = crypto.randomBytes(32).toString("base64url");
+    const codeChallenge = crypto
+      .createHash("sha256")
+      .update(codeVerifier)
+      .digest("base64url");
+    await OAuthState.create({
+      state,
+      provider: "google",
+      codeVerifier,
+      nonce,
+      expiresAt: new Date(Date.now() + 10 * 60 * 1000),
+    });
+    const authUrl = getGoogleAuthUrl(state, nonce, codeChallenge);
     return res.redirect(authUrl);
   } catch (error) {
     return oauthErrorRedirect(
@@ -459,6 +552,19 @@ export const googleCallbackController = async (req: Request, res: Response) => {
       return oauthErrorRedirect(res, req.query.error);
     }
 
+    const state = typeof req.query.state === "string" ? req.query.state : "";
+    if (!state) {
+      return oauthErrorRedirect(res, "Invalid OAuth state");
+    }
+    const stateRecord = await OAuthState.findOneAndDelete({
+      state,
+      provider: "google",
+      expiresAt: { $gt: new Date() },
+    });
+    if (!stateRecord) {
+      return oauthErrorRedirect(res, "OAuth state is invalid or expired");
+    }
+
     const { code } = req.query;
 
     if (!code || typeof code !== "string") {
@@ -471,37 +577,52 @@ export const googleCallbackController = async (req: Request, res: Response) => {
       env.googleCallbackUrl,
     );
 
-    const { tokens } = await oauth2Client.getToken(code);
+    const { tokens } = await oauth2Client.getToken({
+      code,
+      codeVerifier: stateRecord.codeVerifier,
+    });
 
     oauth2Client.setCredentials(tokens);
 
-    const oauth2 = google.oauth2({
-      auth: oauth2Client,
-      version: "v2",
+    if (!tokens.id_token) {
+      return oauthErrorRedirect(res, "Google did not return an ID token");
+    }
+    const ticket = await oauth2Client.verifyIdToken({
+      idToken: tokens.id_token,
+      audience: env.googleClientId,
     });
-
-    const { data } = await oauth2.userinfo.get();
-
-    if (!data.email || !data.id) {
-      return oauthErrorRedirect(res, "Google did not return an email and user id");
+    const identity = ticket.getPayload();
+    if (
+      !identity?.sub ||
+      !identity.email ||
+      identity.email_verified !== true ||
+      identity.nonce !== stateRecord.nonce
+    ) {
+      return oauthErrorRedirect(res, "Google identity validation failed");
     }
 
     const session = await completeSocialLogin({
-      email: data.email,
+      email: identity.email,
       provider: "google",
-      providerId: data.id,
+      providerId: identity.sub,
     });
 
-    return oauthFrontendRedirect(res, session);
+    return await oauthFrontendRedirect(res, session);
   } catch (error) {
     console.error("Google authentication error:", error);
     return oauthErrorRedirect(res, "Google authentication failed");
   }
 };
 
-export const linkedinLoginController = (_req: Request, res: Response) => {
+export const linkedinLoginController = async (_req: Request, res: Response) => {
   try {
-    const authUrl = getLinkedInAuthUrl();
+    const state = crypto.randomBytes(32).toString("hex");
+    await OAuthState.create({
+      state,
+      provider: "linkedin",
+      expiresAt: new Date(Date.now() + 10 * 60 * 1000),
+    });
+    const authUrl = getLinkedInAuthUrl(state);
     return res.redirect(authUrl);
   } catch (error) {
     return oauthErrorRedirect(
@@ -520,6 +641,19 @@ export const linkedinCallbackController = async (
       return oauthErrorRedirect(res, req.query.error);
     }
 
+    const state = typeof req.query.state === "string" ? req.query.state : "";
+    if (!state) {
+      return oauthErrorRedirect(res, "Invalid OAuth state");
+    }
+    const stateRecord = await OAuthState.findOneAndDelete({
+      state,
+      provider: "linkedin",
+      expiresAt: { $gt: new Date() },
+    });
+    if (!stateRecord) {
+      return oauthErrorRedirect(res, "OAuth state is invalid or expired");
+    }
+
     const { code } = req.query;
 
     if (!code || typeof code !== "string") {
@@ -529,7 +663,11 @@ export const linkedinCallbackController = async (
     const linkedinAccessToken = await getLinkedInAccessToken(code);
     const linkedInUser = await getLinkedInUserInfo(linkedinAccessToken);
 
-    if (!linkedInUser.sub || !linkedInUser.email) {
+    if (
+      !linkedInUser.sub ||
+      !linkedInUser.email ||
+      linkedInUser.email_verified !== true
+    ) {
       return oauthErrorRedirect(
         res,
         "LinkedIn did not return an email and user id. Enable OpenID email scope.",
@@ -542,7 +680,7 @@ export const linkedinCallbackController = async (
       providerId: linkedInUser.sub,
     });
 
-    return oauthFrontendRedirect(res, session);
+    return await oauthFrontendRedirect(res, session);
   } catch (error) {
     console.error("LinkedIn authentication error:", error);
     return oauthErrorRedirect(res, "LinkedIn authentication failed");

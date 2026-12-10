@@ -2,7 +2,7 @@ import { NextFunction, Request, Response } from "express";
 import jwt from "jsonwebtoken";
 import { env } from "../config/env";
 import { AccessTokenPayload } from "../utils/jwt";
-import { User } from "../modules/auth/auth.model";
+import { RefreshToken, User } from "../modules/auth/auth.model";
 
 /** Attach req.user when a valid Bearer token is present; otherwise continue anonymously. */
 export const optionalAuthenticate = async (
@@ -28,6 +28,30 @@ export const optionalAuthenticate = async (
       "_id email role organizationId",
     );
     if (user) {
+      if (decoded.sessionId) {
+        const activeSession = await RefreshToken.findOne({
+          sessionId: decoded.sessionId,
+          userId: user._id,
+          expiresAt: { $gt: new Date() },
+          revokedAt: null,
+          replacedByTokenId: null,
+        });
+        if (!activeSession) {
+          next();
+          return;
+        }
+      } else {
+        const activeSession = await RefreshToken.findOne({
+          userId: user._id,
+          expiresAt: { $gt: new Date() },
+          revokedAt: null,
+          replacedByTokenId: null,
+        });
+        if (!activeSession) {
+          next();
+          return;
+        }
+      }
       req.user = {
         id: user._id.toString(),
         email: user.email,

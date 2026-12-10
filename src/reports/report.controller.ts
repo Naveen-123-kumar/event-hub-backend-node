@@ -7,7 +7,8 @@ export const platformReportController = async (_req: Request, res: Response) => 
     const data = await platformReport();
     return res.status(200).json({ success: true, data });
   } catch (error) {
-    return res.status(400).json({
+    console.error("Platform report generation failed", error);
+    return res.status(500).json({
       success: false,
       message: error instanceof Error ? error.message : "Failed to load platform report",
     });

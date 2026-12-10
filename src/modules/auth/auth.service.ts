@@ -11,6 +11,7 @@ import {
 import {
   RegisterInput,
   LoginInput,
+  LoginOtpRequestInput,
   ForgotPasswordInput,
   ResetPasswordInput,
   GenerateOtpInput,
@@ -25,9 +26,13 @@ import {
   sendEmailVerificationLink,
 } from "../services/email.service";
 import { env } from "../../config/env";
-import { UserRole } from "./auth.types";
+import { AccountStatus, UserRole } from "./auth.types";
 
 function hashToken(raw: string) {
+  return crypto.createHash("sha256").update(raw).digest("hex");
+}
+
+function hashOtp(raw: string) {
   return crypto.createHash("sha256").update(raw).digest("hex");
 }
 
@@ -75,7 +80,6 @@ export const sendEmailVerificationForUser = async (userId: string, email: string
     expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
   });
   const verifyUrl = `${env.frontendUrl}/verify-email?token=${rawToken}`;
-  console.log("VERIFY EMAIL URL:", verifyUrl);
   await sendEmailVerificationLink(email, verifyUrl);
   return verifyUrl;
 };
@@ -97,30 +101,14 @@ export const loginUser = async (data: LoginInput) => {
     throw new Error("Invalid email or password");
   }
 
+  if (user.accountStatus === AccountStatus.BLOCKED) {
+    throw new Error("Account is blocked");
+  }
   if (!user.isEmailVerified) {
     throw new Error("Email yet to be verified");
   }
 
-  await RefreshToken.deleteMany({
-    userId: user._id,
-    expiresAt: { $lte: new Date() },
-  });
-
-  const activeSession = await RefreshToken.findOne({
-    userId: user._id,
-    expiresAt: { $gt: new Date() },
-  }).sort({ createdAt: -1 });
-
-  if (activeSession) {
-    const session = await issueSession(user);
-    return {
-      sessionAlreadyActive: true as const,
-      email: user.email,
-      ...session,
-    };
-  }
-
-  // Password OK → email-only 6-digit OTP (no session yet, no mobile/SMS)
+  // Password OK → email-only 6-digit OTP. Existing sessions never bypass password/MFA.
   const challenge = await storeAndSendOtp(user, "login");
   return {
     emailOtpRequired: true as const,
@@ -132,9 +120,13 @@ export const loginUser = async (data: LoginInput) => {
 async function issueSession(user: IUser) {
   const userId = user._id;
   const refreshToken = generateRefreshToken(userId.toString());
+  const familyId = crypto.randomUUID();
+  const sessionId = crypto.randomUUID();
   const storedToken = await RefreshToken.create({
     userId,
-    token: refreshToken,
+    token: hashToken(refreshToken),
+    familyId,
+    sessionId,
     expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
   });
 
@@ -142,7 +134,7 @@ async function issueSession(user: IUser) {
     userId: userId.toString(),
     role: user.role,
     organizationId: user.organizationId?.toString(),
-    sessionId: storedToken._id.toString(),
+    sessionId: storedToken.sessionId,
   });
 
   return {
@@ -163,7 +155,10 @@ async function storeAndSendOtp(user: IUser, purpose: "verify" | "login") {
 
   const operation = (async () => {
     const now = new Date();
-    const existingOtp = await Otp.findOne({ userId: user._id });
+    const existingOtp = await Otp.findOne({
+      userId: user._id,
+      purpose,
+    });
 
     if (
       existingOtp &&
@@ -181,14 +176,15 @@ async function storeAndSendOtp(user: IUser, purpose: "verify" | "login") {
       };
     }
 
-    await Otp.deleteMany({ userId: user._id });
+    await Otp.deleteMany({ userId: user._id, purpose });
 
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
     const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
 
     await Otp.create({
       userId: user._id,
-      otp,
+      purpose,
+      otp: hashOtp(otp),
       expiresAt,
       attempts: 0,
     });
@@ -201,7 +197,7 @@ async function storeAndSendOtp(user: IUser, purpose: "verify" | "login") {
       }
     } catch (error) {
       console.error("OTP email failed", error);
-      await Otp.deleteMany({ userId: user._id });
+      await Otp.deleteMany({ userId: user._id, purpose });
       const detail = error instanceof Error ? error.message : "unknown SMTP error";
       throw new Error(`Could not send OTP email (${detail})`);
     }
@@ -248,7 +244,6 @@ export const forgotPassword = async (
   });
 
   const resetUrl = `${env.frontendUrl}/reset-password?token=${resetToken}`;
-  console.log("RESET URL:", resetUrl);
   await sendPasswordResetEmail(user.email, resetUrl);
 };
 
@@ -303,7 +298,7 @@ export const generateOtp = async (data: GenerateOtpInput) => {
   return storeAndSendOtp(user, "verify");
 };
 
-export const requestLoginOtp = async (data: GenerateOtpInput) => {
+export const requestLoginOtp = async (data: LoginOtpRequestInput) => {
   const email = data.email.toLowerCase().trim();
   const user = await User.findOne({ email });
 
@@ -311,8 +306,16 @@ export const requestLoginOtp = async (data: GenerateOtpInput) => {
     throw new Error("No account for that email");
   }
 
+  if (user.accountStatus === AccountStatus.BLOCKED) {
+    throw new Error("Account is blocked");
+  }
   if (!user.isEmailVerified) {
     throw new Error("Email yet to be verified");
+  }
+
+  const isPasswordValid = await bcrypt.compare(data.password, user.password);
+  if (!isPasswordValid) {
+    throw new Error("Invalid email or password");
   }
 
   const challenge = await storeAndSendOtp(user, "login");
@@ -331,8 +334,19 @@ export const loginWithOtp = async (data: ValidateOtpInput) => {
     throw new Error("Invalid OTP");
   }
 
+  if (user.accountStatus === AccountStatus.BLOCKED) {
+    throw new Error("Account is blocked");
+  }
   if (!user.isEmailVerified) {
     throw new Error("Email yet to be verified");
+  }
+
+  if (!data.password) {
+    throw new Error("Password is required");
+  }
+  const isPasswordValid = await bcrypt.compare(data.password, user.password);
+  if (!isPasswordValid) {
+    throw new Error("Invalid email or password");
   }
 
   await validateOtp({ ...data, email });
@@ -342,6 +356,7 @@ export const loginWithOtp = async (data: ValidateOtpInput) => {
 export const validateOtp = async (data: ValidateOtpInput) => {
   const email = data.email.toLowerCase().trim();
   const otp = data.otp;
+  const purpose = data.password ? "login" : "verify";
 
   const user = await User.findOne({ email });
 
@@ -351,6 +366,7 @@ export const validateOtp = async (data: ValidateOtpInput) => {
 
   const storedOtp = await Otp.findOne({
     userId: user._id,
+    purpose,
   });
 
   if (!storedOtp) {
@@ -378,7 +394,7 @@ export const validateOtp = async (data: ValidateOtpInput) => {
   }
 
   // Check OTP
-  if (storedOtp.otp !== otp) {
+  if (storedOtp.otp !== hashOtp(otp)) {
     storedOtp.attempts += 1;
 
     await storedOtp.save();
@@ -456,6 +472,7 @@ export const verifyEmail = async (data: VerifyEmailInput) => {
 
   const storedOtp = await Otp.findOne({
     userId: user._id,
+    purpose: "verify",
   });
 
   if (!storedOtp) {
@@ -480,7 +497,7 @@ export const verifyEmail = async (data: VerifyEmailInput) => {
     throw new Error("Maximum OTP attempts exceeded");
   }
 
-  if (storedOtp.otp !== otp) {
+  if (storedOtp.otp !== hashOtp(otp)) {
     storedOtp.attempts += 1;
 
     await storedOtp.save();
@@ -535,6 +552,12 @@ export const completeSocialLogin = async (input: {
       role: UserRole.CUSTOMER,
     });
   } else {
+    if (user.accountStatus === AccountStatus.BLOCKED) {
+      throw new Error("Account is blocked");
+    }
+    if (user.providerId && user.providerId !== input.providerId) {
+      throw new Error("Email is linked to a different OAuth account");
+    }
     if (!user.providerId) {
       user.providerId = input.providerId;
       user.authProvider = input.provider;

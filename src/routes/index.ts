@@ -8,6 +8,10 @@ import bookingRoutes from "../bookings/booking.routes";
 import paymentRoutes from "../payments/payment.routes";
 import reportRoutes from "../reports/report.routes";
 import supportRoutes from "../support/support.routes";
+import auditRoutes from "../audit/audit.routes";
+import platformRoutes from "../modules/platform/platform.routes";
+import roleRoutes from "../modules/auth/role.routes";
+import notificationRoutes from "../notifications/notification.routes";
 
 const router = Router();
 
@@ -27,5 +31,9 @@ router.use("/bookings", bookingRoutes);
 router.use("/payments", paymentRoutes);
 router.use("/reports", reportRoutes);
 router.use("/support", supportRoutes);
+router.use("/audit", auditRoutes);
+router.use("/settings", platformRoutes);
+router.use("/roles", roleRoutes);
+router.use("/notifications", notificationRoutes);
 
 export default router;

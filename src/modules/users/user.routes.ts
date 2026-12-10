@@ -56,7 +56,7 @@ router.patch(
 router.patch(
   "/:userId/status",
   authenticate,
-  authorize(Permission.USER_UPDATE),
+  authorize(Permission.USER_MANAGE_STATUS),
   updateUserStatusController,
 );
 

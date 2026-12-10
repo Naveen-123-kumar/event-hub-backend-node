@@ -1,4 +1,4 @@
-import { UserRole } from "../auth/auth.types";
+import { AccountStatus, UserRole } from "../auth/auth.types";
 
 export interface CreateOrganizationAdminInput {
   email: string;
@@ -24,5 +24,7 @@ export interface UpdateUserRoleInput {
 }
 
 export interface UpdateUserStatusInput {
+  accountStatus?: AccountStatus;
   isEmailVerified?: boolean;
+  reason?: string;
 }

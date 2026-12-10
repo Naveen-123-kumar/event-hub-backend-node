@@ -14,6 +14,158 @@ import { createPaymentOrder } from "./payment.service";
 import { Payment } from "./payment.model";
 import { PaymentMethod, PaymentStatus } from "./payment.types";
 import { PaymentWebhookEvent, WebhookStatus } from "./payment-webhook.model";
+import { z } from "zod";
+import { PaymentRefund, PaymentCommission } from "./payment-admin.model";
+import { listPlatformPayments, listPaymentRefunds, refreshPaymentRefundStatus } from "./payment-admin.service";
+import { getPlatformSettings } from "../modules/platform/platform.service";
+import { recordAuditEvent } from "../audit/audit.service";
+import { Types } from "mongoose";
+import razorpay from "../integrations/razorpay/razorpay.client";
+
+const paymentListSchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+  status: z.nativeEnum(PaymentStatus).optional(),
+});
+
+async function recordCommission(payment: Payment) {
+  const settings = await getPlatformSettings();
+  const amountPaise = Math.round(Number(payment.amount) * 100);
+  const commissionRateBps = settings?.commissionRateBps ?? 0;
+  await PaymentCommission.updateOne(
+    { paymentId: payment.id },
+    {
+      $setOnInsert: {
+        paymentId: payment.id,
+        bookingId: payment.bookingId,
+        amountPaise,
+        commissionRateBps,
+        commissionPaise: Math.floor((amountPaise * commissionRateBps) / 10000),
+      },
+    },
+    { upsert: true },
+  );
+}
+
+export const listPlatformPaymentsController = async (req: Request, res: Response) => {
+  try {
+    if (!req.user) return res.status(401).json({ success: false, message: "Authentication required" });
+    const query = paymentListSchema.parse(req.query);
+    const organizationId =
+      req.user.role === "super_admin" ? undefined : req.user.organizationId;
+    if (req.user.role !== "super_admin" && !organizationId) {
+      return res.status(403).json({ success: false, message: "Organization access required" });
+    }
+    return res.status(200).json({
+      success: true,
+      ...(await listPlatformPayments({ ...query, organizationId })),
+    });
+  } catch (error) {
+    return res.status(400).json({
+      success: false,
+      message: error instanceof Error ? error.message : "Could not load payments",
+    });
+  }
+};
+
+export const listPaymentRefundsController = async (req: Request, res: Response) => {
+  try {
+    if (!req.user) return res.status(401).json({ success: false, message: "Authentication required" });
+    const payment = await Payment.findByPk(String(req.params.paymentId));
+    if (!payment) return res.status(404).json({ success: false, message: "Payment not found" });
+    if (req.user.role !== "super_admin") {
+      if (!req.user.organizationId) return res.status(403).json({ success: false, message: "Organization access required" });
+      const booking = await Booking.findOne({
+        _id: payment.bookingId,
+        organizationId: req.user.organizationId,
+      }).select("_id");
+      if (!booking) return res.status(404).json({ success: false, message: "Payment not found" });
+    }
+    return res.status(200).json({ success: true, data: await listPaymentRefunds(payment.id) });
+  } catch (error) {
+    return res.status(400).json({
+      success: false,
+      message: error instanceof Error ? error.message : "Could not load refunds",
+    });
+  }
+};
+
+export const refundPaymentController = async (req: Request, res: Response) => {
+  let reservation: InstanceType<typeof PaymentRefund> | null = null;
+  try {
+    if (!req.user) return res.status(401).json({ success: false, message: "Authentication required" });
+    const paymentId = String(req.params.paymentId);
+    const idempotencyKey = req.header("Idempotency-Key");
+    if (!idempotencyKey || idempotencyKey.length > 120) {
+      return res.status(400).json({ success: false, message: "A valid Idempotency-Key header is required" });
+    }
+    const input = z.object({
+      amount: z.number().positive().optional(),
+      reason: z.string().trim().min(5).max(1000),
+    }).strict().parse(req.body);
+    const payment = await Payment.findByPk(paymentId);
+    if (!payment) return res.status(404).json({ success: false, message: "Payment not found" });
+    if (payment.status !== PaymentStatus.SUCCESS || !payment.razorpayPaymentId) {
+      return res.status(409).json({ success: false, message: "Only successful payments can be refunded" });
+    }
+    const existing = await PaymentRefund.findOne({ idempotencyKey });
+    if (existing) {
+      if (existing.status === "processed") return res.status(200).json({ success: true, data: existing });
+      return res.status(409).json({ success: false, message: "This refund request is already in progress or failed" });
+    }
+    if (await PaymentRefund.exists({ paymentId, status: "pending" })) {
+      return res.status(409).json({ success: false, message: "Another refund is already in progress" });
+    }
+    const paymentAmountPaise = Math.round(Number(payment.amount) * 100);
+    const previousRefunds = await PaymentRefund.find({ paymentId, status: { $in: ["processed", "pending"] } }).lean();
+    const refundedPaise = previousRefunds.reduce((sum, refund) => sum + refund.amountPaise, 0);
+    const amountPaise = input.amount === undefined
+      ? paymentAmountPaise - refundedPaise
+      : Math.round(input.amount * 100);
+    if (amountPaise < 1 || amountPaise > paymentAmountPaise - refundedPaise) {
+      return res.status(400).json({ success: false, message: "Refund amount exceeds the remaining payment amount" });
+    }
+    reservation = await PaymentRefund.create({
+      paymentId,
+      bookingId: payment.bookingId,
+      razorpayPaymentId: payment.razorpayPaymentId,
+      amountPaise,
+      reason: input.reason,
+      idempotencyKey,
+      actorId: req.user.id,
+      status: "pending",
+    });
+    const refund = await razorpay.payments.refund(payment.razorpayPaymentId, {
+      amount: amountPaise,
+      receipt: idempotencyKey,
+      notes: { reason: input.reason, actorId: req.user.id },
+    });
+    reservation.razorpayRefundId = refund.id;
+    reservation.status = refund.status === "processed" ? "processed" : refund.status === "failed" ? "failed" : "pending";
+    await reservation.save();
+    await refreshPaymentRefundStatus(paymentId);
+    await recordAuditEvent({
+      actor: req.user,
+      action: "payment.refund_requested",
+      targetType: "payment",
+      targetId: paymentId,
+      reason: input.reason,
+      metadata: { refundId: refund.id, amountPaise },
+      requestId: req.header("x-request-id"),
+      ipAddress: req.ip,
+    });
+    return res.status(201).json({ success: true, data: reservation });
+  } catch (error) {
+    if (reservation && reservation.status === "pending") {
+      reservation.status = "failed";
+      await reservation.save();
+    }
+    return res.status(400).json({
+      success: false,
+      message: error instanceof Error ? error.message : "Refund could not be completed",
+    });
+  }
+};
 
 export const createPayment = async (req: Request, res: Response): Promise<void> => {
   try {
@@ -112,6 +264,7 @@ export const verifyPayment = async (req: Request, res: Response): Promise<void> 
       payment.razorpayPaymentId = paymentId || payment.razorpayPaymentId;
       payment.paidAt = new Date();
       await payment.save();
+      await recordCommission(payment);
     }
 
     const booking = await Booking.findById(bookingId);
@@ -189,10 +342,22 @@ export const handlePaymentWebhook = async (req: Request, res: Response): Promise
         payment.status = PaymentStatus.SUCCESS;
         payment.paidAt = new Date();
         await payment.save();
+        await recordCommission(payment);
         await Booking.findByIdAndUpdate(payment.bookingId, {
           status: BookingStatus.CONFIRMED,
           paymentStatus: BookingPaymentStatus.SUCCESS,
         });
+      }
+    }
+    if (eventType === "refund.processed" || eventType === "refund.failed") {
+      const refundId = req.body?.payload?.refund?.entity?.id as string | undefined;
+      if (refundId) {
+        const refund = await PaymentRefund.findOne({ razorpayRefundId: refundId });
+        if (refund) {
+          refund.status = eventType === "refund.processed" ? "processed" : "failed";
+          await refund.save();
+          await refreshPaymentRefundStatus(refund.paymentId);
+        }
       }
     }
 

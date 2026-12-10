@@ -3,6 +3,7 @@ import { Request, Response } from "express";
 import {
   createOrganizationSchema,
   organizationIdSchema,
+  updateOrganizationStatusSchema,
   updateOrganizationSchema,
 } from "./organization.validation";
 
@@ -12,7 +13,9 @@ import {
   getOrganizationById,
   getOrganizations,
   updateOrganization,
+  updateOrganizationStatus,
 } from "./organization.service";
+import { recordAuditEvent } from "../../audit/audit.service";
 
 export const createOrganizationController = async (
   req: Request,
@@ -29,6 +32,15 @@ export const createOrganizationController = async (
     const data = createOrganizationSchema.parse(req.body);
 
     const organization = await createOrganization(data, req.user.id);
+    await recordAuditEvent({
+      actor: req.user,
+      action: "organization.created",
+      targetType: "organization",
+      targetId: organization._id.toString(),
+      organizationId: organization._id.toString(),
+      requestId: req.header("x-request-id"),
+      ipAddress: req.ip,
+    });
 
     return res.status(201).json({
       success: true,
@@ -115,6 +127,15 @@ export const updateOrganizationController = async (
       data,
       req.user.id,
     );
+    await recordAuditEvent({
+      actor: req.user,
+      action: "organization.updated",
+      targetType: "organization",
+      targetId: organizationId,
+      organizationId,
+      requestId: req.header("x-request-id"),
+      ipAddress: req.ip,
+    });
 
     return res.status(200).json({
       success: true,
@@ -128,6 +149,36 @@ export const updateOrganizationController = async (
         error instanceof Error
           ? error.message
           : "Failed to update organization",
+    });
+  }
+};
+
+export const updateOrganizationStatusController = async (req: Request, res: Response) => {
+  try {
+    if (!req.user) return res.status(401).json({ success: false, message: "Authentication required" });
+    const { organizationId } = organizationIdSchema.parse(req.params);
+    const { status, reason } = updateOrganizationStatusSchema.parse(req.body);
+    const organization = await updateOrganizationStatus(
+      organizationId,
+      status,
+      reason,
+      req.user.id,
+    );
+    await recordAuditEvent({
+      actor: req.user,
+      action: `organization.${status}`,
+      targetType: "organization",
+      targetId: organizationId,
+      organizationId,
+      reason,
+      requestId: req.header("x-request-id"),
+      ipAddress: req.ip,
+    });
+    return res.status(200).json({ success: true, data: organization });
+  } catch (error) {
+    return res.status(400).json({
+      success: false,
+      message: error instanceof Error ? error.message : "Could not update organization status",
     });
   }
 };
@@ -147,6 +198,15 @@ export const deleteOrganizationController = async (
     }
 
     await deleteOrganization(organizationId, req.user.id);
+    await recordAuditEvent({
+      actor: req.user,
+      action: "organization.deactivated",
+      targetType: "organization",
+      targetId: organizationId,
+      organizationId,
+      requestId: req.header("x-request-id"),
+      ipAddress: req.ip,
+    });
 
     return res.status(200).json({
       success: true,

@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, it } from "node:test";
 import request from "supertest";
 import app from "../../app";
-import { Otp } from "../../modules/auth/auth.model";
+import { AuditLog } from "../../audit/audit.model";
+import { Otp, RefreshToken, User } from "../../modules/auth/auth.model";
+import { UserRole } from "../../modules/auth/auth.types";
+import { Organization } from "../../modules/organizations/organization.model";
+import { generateAccessToken } from "../../utils/jwt";
 import { seedSellableTicket } from "../helpers/catalog";
 import { clearTestMongo, connectTestMongo, disconnectTestMongo } from "../helpers/mongo";
 
@@ -40,6 +44,52 @@ describe("HTTP API", () => {
     });
     assert.equal(response.status, 400);
     assert.equal(response.body.success, false);
+  });
+
+  it("writes audit logs with the ID of a populated organization during user updates", async () => {
+    const actor = await User.create({
+      email: "audit-admin@example.com",
+      password: "hashed-password",
+      isEmailVerified: true,
+      role: UserRole.SUPER_ADMIN,
+    });
+    const sessionId = "audit-admin-session";
+    await RefreshToken.create({
+      userId: actor._id,
+      token: "audit-admin-refresh-token",
+      familyId: "audit-admin-family",
+      sessionId,
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    const organization = await Organization.create({
+      name: "Audit Organization",
+      slug: "audit-organization",
+      createdBy: actor._id,
+    });
+    const user = await User.create({
+      email: "audit-customer@example.com",
+      password: "hashed-password",
+      isEmailVerified: true,
+      role: UserRole.CUSTOMER,
+      organizationId: organization._id,
+    });
+    const token = generateAccessToken({
+      userId: actor._id.toString(),
+      role: UserRole.SUPER_ADMIN,
+      sessionId,
+    });
+
+    const response = await request(app)
+      .patch(`/api/users/${user._id}`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ organizationId: organization._id.toString() });
+
+    assert.equal(response.status, 200, response.body.message);
+    const audit = await AuditLog.findOne({
+      action: "user.updated",
+      targetId: user._id.toString(),
+    });
+    assert.equal(audit?.organizationId?.toString(), organization._id.toString());
   });
 
   it("creates a booking for a verified customer", async () => {

@@ -1,4 +1,5 @@
 import { Request, Response } from "express";
+import { Types } from "mongoose";
 import { z } from "zod";
 import { env } from "../../config/env";
 import { createPresignedPut } from "../../integrations/s3/presign";
@@ -16,6 +17,9 @@ import {
   updateEvent,
 } from "./event.service";
 import { EventStatus } from "./event.types";
+import { Event } from "./event.model";
+import { EventReport, EventReportStatus } from "./event-report.model";
+import { recordAuditEvent } from "../../audit/audit.service";
 
 import {
   createEventSchema,
@@ -38,6 +42,16 @@ export const createEventController = async (req: Request, res: Response) => {
       organizationId: typeof req.body?.organizationId === "string" ? req.body.organizationId : undefined,
     });
     const event = await createEvent(data, organizationId, req.user.id);
+    await recordAuditEvent({
+      actor: req.user,
+      action: "event.created",
+      targetType: "event",
+      targetId: event._id.toString(),
+      organizationId: event.organizationId?.toString(),
+      metadata: { status: event.status },
+      requestId: req.header("x-request-id"),
+      ipAddress: req.ip,
+    });
     return res.status(201).json({
       success: true,
       message: "Event created successfully",
@@ -130,6 +144,16 @@ export const updateEventController = async (req: Request, res: Response) => {
     const data = updateEventSchema.parse(req.body);
     const organizationId = await actorOrganizationId(req.user, { eventId });
     const event = await updateEvent(eventId, data, organizationId);
+    await recordAuditEvent({
+      actor: req.user,
+      action: "event.updated",
+      targetType: "event",
+      targetId: eventId,
+      organizationId: event.organizationId?.toString(),
+      metadata: { fields: Object.keys(data) },
+      requestId: req.header("x-request-id"),
+      ipAddress: req.ip,
+    });
     return res.status(200).json({
       success: true,
       message: "Event updated successfully",
@@ -152,6 +176,15 @@ export const deleteEventController = async (req: Request, res: Response) => {
     const { eventId } = eventIdSchema.parse(req.params);
     const organizationId = await actorOrganizationId(req.user, { eventId });
     await deleteEvent(eventId, organizationId);
+    await recordAuditEvent({
+      actor: req.user,
+      action: "event.deleted",
+      targetType: "event",
+      targetId: eventId,
+      organizationId,
+      requestId: req.header("x-request-id"),
+      ipAddress: req.ip,
+    });
     return res.status(200).json({
       success: true,
       message: "Event deleted successfully",
@@ -173,6 +206,15 @@ export const publishEventController = async (req: Request, res: Response) => {
     const { eventId } = eventIdSchema.parse(req.params);
     const organizationId = await actorOrganizationId(req.user, { eventId });
     const event = await publishEvent(eventId, organizationId);
+    await recordAuditEvent({
+      actor: req.user,
+      action: "event.published",
+      targetType: "event",
+      targetId: eventId,
+      organizationId: event.organizationId?.toString(),
+      requestId: req.header("x-request-id"),
+      ipAddress: req.ip,
+    });
     return res.status(200).json({
       success: true,
       message: "Event published successfully",
@@ -195,6 +237,15 @@ export const unpublishEventController = async (req: Request, res: Response) => {
     const { eventId } = eventIdSchema.parse(req.params);
     const organizationId = await actorOrganizationId(req.user, { eventId });
     const event = await unpublishEvent(eventId, organizationId);
+    await recordAuditEvent({
+      actor: req.user,
+      action: "event.unpublished",
+      targetType: "event",
+      targetId: eventId,
+      organizationId: event.organizationId?.toString(),
+      requestId: req.header("x-request-id"),
+      ipAddress: req.ip,
+    });
     return res.status(200).json({
       success: true,
       message: "Event unpublished successfully",
@@ -224,6 +275,16 @@ export const setEventStatusController = async (req: Request, res: Response) => {
       .parse(req.body?.status);
     const organizationId = await actorOrganizationId(req.user, { eventId });
     const event = await setEventStatus(eventId, organizationId, status);
+    await recordAuditEvent({
+      actor: req.user,
+      action: "event.status_updated",
+      targetType: "event",
+      targetId: eventId,
+      organizationId: event.organizationId?.toString(),
+      metadata: { status: event.status },
+      requestId: req.header("x-request-id"),
+      ipAddress: req.ip,
+    });
     return res.status(200).json({
       success: true,
       message: "Event status updated",
@@ -243,16 +304,115 @@ export const eventRegistrationsController = async (req: Request, res: Response) 
       return res.status(401).json({ success: false, message: "Authentication required" });
     }
     const { eventId } = eventIdSchema.parse(req.params);
-    const scoped =
-      req.user.role === UserRole.SUPER_ADMIN || req.user.role === UserRole.SUPPORT_AGENT
-        ? undefined
-        : req.user.organizationId;
+    const scoped = req.user.role === UserRole.SUPER_ADMIN ? undefined : req.user.organizationId;
+    if (req.user.role !== UserRole.SUPER_ADMIN && !scoped) {
+      return res.status(403).json({ success: false, message: "Organization access required" });
+    }
     const data = await getEventRegistrations(eventId, scoped);
     return res.status(200).json({ success: true, data });
   } catch (error) {
     return res.status(httpStatus(error)).json({
       success: false,
       message: error instanceof Error ? error.message : "Failed to fetch registrations",
+    });
+  }
+};
+
+export const reportEventController = async (req: Request, res: Response) => {
+  try {
+    if (!req.user) return res.status(401).json({ success: false, message: "Authentication required" });
+    const { eventId } = eventIdSchema.parse(req.params);
+    const input = z.object({ reason: z.string().trim().min(10).max(2000) }).strict().parse(req.body);
+    const event = await getEventById(eventId, req.user.organizationId);
+    if (event.status !== EventStatus.PUBLISHED) {
+      return res.status(404).json({ success: false, message: "Event not found" });
+    }
+    const report = await EventReport.create({
+      eventId: new Types.ObjectId(eventId),
+      reporterId: new Types.ObjectId(req.user.id),
+      reason: input.reason,
+    });
+    return res.status(201).json({ success: true, data: report });
+  } catch (error) {
+    return res.status(httpStatus(error)).json({
+      success: false,
+      message: error instanceof Error ? error.message : "Could not report event",
+    });
+  }
+};
+
+export const listEventReportsController = async (_req: Request, res: Response) => {
+  try {
+    const reports = await EventReport.find({
+      status: { $in: [EventReportStatus.OPEN, EventReportStatus.UNDER_REVIEW] },
+    })
+      .populate("eventId", "title organizationId status")
+      .populate("reporterId", "email")
+      .sort({ createdAt: -1 })
+      .limit(100)
+      .lean();
+    return res.status(200).json({ success: true, data: reports });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: error instanceof Error ? error.message : "Could not load event reports",
+    });
+  }
+};
+
+export const reviewEventReportController = async (req: Request, res: Response) => {
+  try {
+    if (!req.user) return res.status(401).json({ success: false, message: "Authentication required" });
+    const reportId = String(req.params.reportId);
+    if (!Types.ObjectId.isValid(reportId)) {
+      return res.status(400).json({ success: false, message: "Invalid report ID" });
+    }
+    const input = z.object({
+      status: z.enum([
+        EventReportStatus.UNDER_REVIEW,
+        EventReportStatus.DISMISSED,
+        EventReportStatus.ACTIONED,
+      ]),
+      reviewNote: z.string().trim().min(5).max(2000).optional(),
+      eventAction: z.enum(["unpublish", "cancel"]).optional(),
+    }).strict().superRefine((value, ctx) => {
+      if (value.status === EventReportStatus.ACTIONED && !value.eventAction) {
+        ctx.addIssue({ code: "custom", path: ["eventAction"], message: "Choose an event action" });
+      }
+      if (value.status !== EventReportStatus.UNDER_REVIEW && !value.reviewNote) {
+        ctx.addIssue({ code: "custom", path: ["reviewNote"], message: "A review note is required" });
+      }
+    }).parse(req.body);
+
+    const report = await EventReport.findById(reportId);
+    if (!report) return res.status(404).json({ success: false, message: "Event report not found" });
+    if (input.eventAction) {
+      const event = await Event.findByIdAndUpdate(
+        report.eventId,
+        { $set: { status: input.eventAction === "cancel" ? EventStatus.CANCELLED : EventStatus.DRAFT } },
+        { new: true },
+      );
+      if (!event) return res.status(404).json({ success: false, message: "Reported event not found" });
+    }
+    report.status = input.status;
+    report.reviewedBy = new Types.ObjectId(req.user.id);
+    report.reviewNote = input.reviewNote;
+    await report.save();
+    await recordAuditEvent({
+      actor: req.user,
+      action: `event_report.${input.status}`,
+      targetType: "event_report",
+      targetId: reportId,
+      reason: input.reviewNote,
+      metadata: { eventAction: input.eventAction, eventId: report.eventId.toString() },
+      requestId: req.header("x-request-id"),
+      ipAddress: req.ip,
+    });
+    return res.status(200).json({ success: true, data: report });
+  } catch (error) {
+    return res.status(400).json({
+      success: false,
+      message: error instanceof Error ? error.message : "Could not review event report",
     });
   }
 };

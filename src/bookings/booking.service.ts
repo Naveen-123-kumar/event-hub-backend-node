@@ -5,6 +5,7 @@ import { EventStatus } from "../modules/events/event.types";
 
 import { Ticket } from "../tickets/ticket.model";
 import { TicketStatus } from "../tickets/ticket.types";
+import { getPlatformSettings } from "../modules/platform/platform.service";
 
 import { Booking } from "./booking.model";
 import {
@@ -142,7 +143,9 @@ export const createBooking = async (
 
     const bookingNumber = `BK-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
 
-    const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
+    const settings = await getPlatformSettings();
+    const holdMinutes = settings?.bookingHoldMinutes ?? 15;
+    const expiresAt = new Date(Date.now() + holdMinutes * 60 * 1000);
 
     const [booking] = await Booking.create(
       [
@@ -291,18 +294,24 @@ export const getBookingForActor = async (
   if (!Types.ObjectId.isValid(bookingId)) {
     throw new Error("Invalid booking ID");
   }
-  if (actor.role === "super_admin" || actor.role === "support_agent") {
+  if (actor.role === "super_admin") {
     const booking = await Booking.findById(bookingId).lean();
     if (!booking) throw new Error("Booking not found");
     return booking;
   }
-  if (actor.role === "organization_admin" && actor.organizationId) {
+  if (
+    (actor.role === "organization_admin" || actor.role === "support_agent") &&
+    actor.organizationId
+  ) {
     const booking = await Booking.findOne({
       _id: new Types.ObjectId(bookingId),
       organizationId: new Types.ObjectId(actor.organizationId),
     }).lean();
     if (!booking) throw new Error("Booking not found");
     return booking;
+  }
+  if (actor.role === "support_agent") {
+    throw new Error("Organization access required");
   }
   return getBookingById(bookingId, actor.id);
 };

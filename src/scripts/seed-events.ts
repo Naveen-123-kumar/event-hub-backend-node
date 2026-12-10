@@ -33,12 +33,15 @@ const places = [
 async function seedEvents() {
   await connectDatabase();
 
-  const organizations = await Organization.find({ status: "active" }).select("_id name");
-  if (!organizations.length) {
+  const organizations = await Organization.find().select("_id name status").lean();
+  const activeOrganizations = organizations.filter(
+    (organization) => organization.status === "active",
+  );
+  if (!activeOrganizations.length) {
     throw new Error("Create an organization before seeding events");
   }
 
-  const creator = await User.findOne().sort({ createdAt: 1 }).select("_id");
+  const creator = await User.findOne().sort({ createdAt: 1 }).select("_id").lean();
   if (!creator) {
     throw new Error("Create a user before seeding events");
   }
@@ -50,7 +53,7 @@ async function seedEvents() {
     const theme = themes[index % themes.length];
     const start = new Date(now + (index % 180 + 2) * day);
     const end = new Date(start.getTime() + 3 * 60 * 60 * 1000);
-    const organization = organizations[index % organizations.length];
+    const organization = activeOrganizations[index % activeOrganizations.length];
     return {
       title: `${theme} Session ${index + 1}`,
       description: `${theme} gathering at ${place.venue}, ${place.city}.`,

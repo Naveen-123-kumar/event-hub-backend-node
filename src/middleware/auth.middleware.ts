@@ -3,6 +3,9 @@ import jwt from "jsonwebtoken";
 import { env } from "../config/env";
 import { AccessTokenPayload } from "../utils/jwt";
 import { RefreshToken, User } from "../modules/auth/auth.model";
+import { AccountStatus } from "../modules/auth/auth.types";
+import { OrganizationStatus } from "../modules/organizations/organization.types";
+import { Organization } from "../modules/organizations/organization.model";
 
 export const authenticate = async (
   req: Request,
@@ -30,7 +33,7 @@ export const authenticate = async (
 
     const decoded = jwt.verify(token, env.jwtSecret) as AccessTokenPayload;
     const user = await User.findById(decoded.userId).select(
-      "_id email role organizationId",
+      "_id email role organizationId accountStatus",
     );
 
     if (!user) {
@@ -40,12 +43,33 @@ export const authenticate = async (
       });
       return;
     }
+    if (user.accountStatus === AccountStatus.BLOCKED) {
+      res.status(401).json({
+        success: false,
+        message: "Account is blocked",
+        code: "ACCOUNT_BLOCKED",
+      });
+      return;
+    }
+    if (user.role !== "super_admin" && user.organizationId) {
+      const organization = await Organization.findById(user.organizationId).select("status");
+      if (!organization || organization.status !== OrganizationStatus.ACTIVE) {
+        res.status(403).json({
+          success: false,
+          message: "Organization account is not active",
+          code: "ORGANIZATION_INACTIVE",
+        });
+        return;
+      }
+    }
 
     if (decoded.sessionId) {
       const activeSession = await RefreshToken.findOne({
-        _id: decoded.sessionId,
+        sessionId: decoded.sessionId,
         userId: user._id,
         expiresAt: { $gt: new Date() },
+        revokedAt: null,
+        replacedByTokenId: null,
       });
       if (!activeSession) {
         res.status(401).json({

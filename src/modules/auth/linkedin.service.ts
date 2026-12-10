@@ -6,7 +6,7 @@ const LINKEDIN_AUTH_URL = "https://www.linkedin.com/oauth/v2/authorization";
 const LINKEDIN_TOKEN_URL = "https://www.linkedin.com/oauth/v2/accessToken";
 const LINKEDIN_USERINFO_URL = "https://api.linkedin.com/v2/userinfo";
 
-export const getLinkedInAuthUrl = (): string => {
+export const getLinkedInAuthUrl = (state: string): string => {
   if (
     !env.linkedinClientId ||
     !env.linkedinClientSecret ||
@@ -20,6 +20,7 @@ export const getLinkedInAuthUrl = (): string => {
     client_id: env.linkedinClientId,
     redirect_uri: env.linkedinCallbackUrl,
     scope: "openid profile email",
+    state,
   });
 
   return `${LINKEDIN_AUTH_URL}?${params.toString()}`;

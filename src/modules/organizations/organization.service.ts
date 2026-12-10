@@ -29,11 +29,7 @@ export const createOrganization = async (
 };
 
 export const getOrganizations = async () => {
-  return Organization.find({
-    status: {
-      $in: [OrganizationStatus.ACTIVE, OrganizationStatus.INACTIVE],
-    },
-  })
+  return Organization.find()
     .populate("createdBy", "email role")
     .populate("updatedBy", "email role")
     .sort({
@@ -48,9 +44,6 @@ export const getOrganizationById = async (organizationId: string) => {
 
   const organization = await Organization.findOne({
     _id: new Types.ObjectId(organizationId),
-    status: {
-      $in: [OrganizationStatus.ACTIVE, OrganizationStatus.INACTIVE],
-    },
   })
     .populate("createdBy", "email role")
     .populate("updatedBy", "email role");
@@ -87,9 +80,6 @@ export const updateOrganization = async (
   const organization = await Organization.findOneAndUpdate(
     {
       _id: new Types.ObjectId(organizationId),
-      status: {
-        $in: [OrganizationStatus.ACTIVE, OrganizationStatus.INACTIVE],
-      },
     },
     {
       $set: {
@@ -121,7 +111,7 @@ export const deleteOrganization = async (
   const organization = await Organization.findOneAndUpdate(
     {
       _id: new Types.ObjectId(organizationId),
-      status: OrganizationStatus.ACTIVE,
+      status: { $ne: OrganizationStatus.INACTIVE },
     },
     {
       $set: {
@@ -138,5 +128,37 @@ export const deleteOrganization = async (
     throw new Error("Organization not found");
   }
 
+  return organization;
+};
+
+export const updateOrganizationStatus = async (
+  organizationId: string,
+  status: OrganizationStatus,
+  reason: string | undefined,
+  actorId: string,
+) => {
+  if (!Types.ObjectId.isValid(organizationId)) {
+    throw new Error("Invalid organization ID");
+  }
+  const organization = await Organization.findById(organizationId);
+  if (!organization) throw new Error("Organization not found");
+
+  const allowedTransitions: Record<OrganizationStatus, OrganizationStatus[]> = {
+    [OrganizationStatus.PENDING]: [OrganizationStatus.ACTIVE, OrganizationStatus.REJECTED],
+    [OrganizationStatus.ACTIVE]: [OrganizationStatus.SUSPENDED, OrganizationStatus.INACTIVE],
+    [OrganizationStatus.INACTIVE]: [OrganizationStatus.ACTIVE, OrganizationStatus.SUSPENDED],
+    [OrganizationStatus.REJECTED]: [OrganizationStatus.PENDING, OrganizationStatus.ACTIVE],
+    [OrganizationStatus.SUSPENDED]: [OrganizationStatus.ACTIVE, OrganizationStatus.INACTIVE],
+  };
+  if (organization.status !== status && !allowedTransitions[organization.status].includes(status)) {
+    throw new Error(`Cannot change organization from ${organization.status} to ${status}`);
+  }
+
+  organization.status = status;
+  organization.statusReason = reason;
+  organization.reviewedBy = new Types.ObjectId(actorId);
+  organization.reviewedAt = new Date();
+  organization.updatedBy = new Types.ObjectId(actorId);
+  await organization.save();
   return organization;
 };
