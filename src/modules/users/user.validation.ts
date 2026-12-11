@@ -48,7 +48,7 @@ export const getUsersQuerySchema = z.object({
 
   limit: z.coerce.number().int().min(1).max(100).default(20),
 
-  search: z.string().trim().optional(),
+  search: z.string().trim().max(120).optional(),
 
   role: z.enum(Object.values(UserRole) as [UserRole, ...UserRole[]]).optional(),
 

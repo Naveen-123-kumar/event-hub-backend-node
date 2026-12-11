@@ -15,6 +15,7 @@ import {
   ticketIdSchema,
   updateTicketSchema,
 } from "./ticket.schema";
+import { z } from "zod";
 
 export const createTicketController = async (req: Request, res: Response) => {
   try {
@@ -46,6 +47,11 @@ export const getEventTicketsController = async (
 ) => {
   try {
     const { eventId } = eventIdSchema.parse(req.params);
+    const query = z.object({
+      q: z.string().trim().max(120).optional(),
+      page: z.coerce.number().int().min(1).default(1),
+      limit: z.coerce.number().int().min(1).max(100).default(50),
+    }).parse(req.query);
     const organizationId = req.user && [
       UserRole.SUPER_ADMIN,
       UserRole.ORGANIZATION_ADMIN,
@@ -54,9 +60,9 @@ export const getEventTicketsController = async (
       ? await actorOrganizationId(req.user, { eventId })
       : req.user?.organizationId;
     const tickets = await getEventTickets(eventId, organizationId, {
-      q: typeof req.query.q === "string" ? req.query.q : undefined,
-      page: Number(req.query.page) || 1,
-      limit: Number(req.query.limit) || 50,
+      q: query.q,
+      page: query.page,
+      limit: query.limit,
       sort: typeof req.query.sort === "string" ? req.query.sort : undefined,
       order: typeof req.query.order === "string" ? req.query.order : undefined,
     });

@@ -55,4 +55,6 @@ const supportTicketSchema = new Schema<ISupportTicket>(
 );
 
 supportTicketSchema.index({ status: 1, priority: -1, createdAt: -1 });
+supportTicketSchema.index({ organizationId: 1, createdAt: -1 });
+supportTicketSchema.index({ userId: 1, createdAt: -1 });
 export const SupportTicket = model<ISupportTicket>("SupportTicket", supportTicketSchema);

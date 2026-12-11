@@ -2,9 +2,15 @@ import { Types } from "mongoose";
 import { User } from "../modules/auth/auth.model";
 import { AccountStatus } from "../modules/auth/auth.types";
 import { Notification } from "./notification.model";
+import { searchRegex } from "../utils/search";
 
-export async function listNotifications(userId: string, page = 1, limit = 20) {
+export async function listNotifications(userId: string, page = 1, limit = 20, q?: string) {
   const filter = { userId: new Types.ObjectId(userId) };
+  if (q?.trim()) {
+    Object.assign(filter, {
+      $or: [{ title: searchRegex(q) }, { body: searchRegex(q) }, { type: searchRegex(q) }],
+    });
+  }
   const [data, total] = await Promise.all([
     Notification.find(filter)
       .sort({ createdAt: -1 })

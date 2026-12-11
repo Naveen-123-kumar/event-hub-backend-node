@@ -11,6 +11,7 @@ import {
 import { AccountStatus, UserRole } from "../auth/auth.types";
 import { Organization } from "../organizations/organization.model";
 import { Event } from "../events/event.model";
+import { searchRegex } from "../../utils/search";
 
 import {
   CreateEventManagerInput,
@@ -302,13 +303,11 @@ export const getUsers = async (
   }
 
   if (search) {
+    const term = searchRegex(search);
     filter.$or = [
-      {
-        email: {
-          $regex: search,
-          $options: "i",
-        },
-      },
+      { name: term },
+      { email: term },
+      { phone: term },
     ];
   }
 

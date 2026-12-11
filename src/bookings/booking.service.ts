@@ -1,4 +1,6 @@
 import { Types } from "mongoose";
+import { User } from "../modules/auth/auth.model";
+import { searchRegex } from "../utils/search";
 
 import { Event } from "../modules/events/event.model";
 import { EventStatus } from "../modules/events/event.types";
@@ -225,6 +227,7 @@ export const listBookings = async (query: {
   organizationId?: string;
   page?: number;
   limit?: number;
+  q?: string;
 }) => {
   const page = Math.max(1, query.page ?? 1);
   const limit = Math.min(50, Math.max(1, query.limit ?? 20));
@@ -232,7 +235,26 @@ export const listBookings = async (query: {
   if (query.organizationId && Types.ObjectId.isValid(query.organizationId)) {
     filter.organizationId = new Types.ObjectId(query.organizationId);
   }
-  const [data, total] = await Promise.all([
+  if (query.q?.trim()) {
+    const term = searchRegex(query.q);
+    const [events, users] = await Promise.all([
+      Event.find({
+        title: term,
+        ...(query.organizationId ? { organizationId: new Types.ObjectId(query.organizationId) } : {}),
+      }).distinct("_id"),
+      User.find({ $or: [{ email: term }, { name: term }] }).distinct("_id"),
+    ]);
+    const alternatives: Record<string, unknown>[] = [
+      { bookingNumber: term },
+      { status: term },
+      { paymentStatus: term },
+    ];
+    if (Types.ObjectId.isValid(query.q)) alternatives.push({ _id: new Types.ObjectId(query.q) });
+    if (events.length) alternatives.push({ eventId: { $in: events } });
+    if (users.length) alternatives.push({ userId: { $in: users } });
+    filter.$or = alternatives;
+  }
+  const [rows, total] = await Promise.all([
     Booking.find(filter)
       .sort({ createdAt: -1 })
       .skip((page - 1) * limit)
@@ -240,6 +262,10 @@ export const listBookings = async (query: {
       .lean(),
     Booking.countDocuments(filter),
   ]);
+  const eventIds = [...new Set(rows.map((row) => row.eventId.toString()))];
+  const events = await Event.find({ _id: { $in: eventIds } }).select("title").lean();
+  const titles = new Map(events.map((event) => [event._id.toString(), event.title]));
+  const data = rows.map((row) => ({ ...row, eventTitle: titles.get(row.eventId.toString()) }));
   return {
     data,
     pagination: {
@@ -251,7 +277,11 @@ export const listBookings = async (query: {
   };
 };
 
-export const getEventRegistrations = async (eventId: string, organizationId?: string) => {
+export const getEventRegistrations = async (
+  eventId: string,
+  organizationId?: string,
+  query: { page?: number; limit?: number; q?: string } = {},
+) => {
   if (!Types.ObjectId.isValid(eventId)) {
     throw new Error("Invalid event ID");
   }
@@ -260,31 +290,89 @@ export const getEventRegistrations = async (eventId: string, organizationId?: st
   if (organizationId && event.organizationId.toString() !== organizationId) {
     throw new Error("Event not found");
   }
-  const registrations = await Booking.find({
+  const page = Math.max(1, query.page ?? 1);
+  const limit = Math.min(100, Math.max(1, query.limit ?? 50));
+  const filter: Record<string, unknown> = {
     eventId: event._id,
     status: { $in: [...OPEN_HOLD_STATUSES, BookingStatus.CONFIRMED] },
-  })
-    .sort({ createdAt: -1 })
-    .lean();
-  return { eventId: event._id, title: event.title, registrations };
+  };
+  if (query.q?.trim()) {
+    const term = searchRegex(query.q);
+    const alternatives: Record<string, unknown>[] = [
+      { bookingNumber: term },
+      { status: term },
+      { paymentStatus: term },
+    ];
+    if (Types.ObjectId.isValid(query.q)) alternatives.push({ _id: new Types.ObjectId(query.q) });
+    if (term.test(event.title)) alternatives.push({ eventId: event._id });
+    const users = await User.find({ $or: [{ email: term }, { name: term }] }).distinct("_id");
+    if (users.length) alternatives.push({ userId: { $in: users } });
+    filter.$or = alternatives;
+  }
+  const [registrations, total] = await Promise.all([
+    Booking.find(filter)
+      .sort({ createdAt: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit)
+      .lean(),
+    Booking.countDocuments(filter),
+  ]);
+  return {
+    eventId: event._id,
+    title: event.title,
+    registrations,
+    pagination: { page, limit, total, pages: Math.max(1, Math.ceil(total / limit)) },
+  };
 };
 
-export const getMyBookings = async (userId: string) => {
+export const getMyBookings = async (
+  userId: string,
+  query?: { page: number; limit: number; q?: string },
+) => {
   if (!Types.ObjectId.isValid(userId)) {
     throw new Error("Invalid user ID");
   }
 
   await expireStaleBookings();
 
-  const bookings = await Booking.find({
-    userId: new Types.ObjectId(userId),
-  })
+  const filter: Record<string, unknown> = { userId: new Types.ObjectId(userId) };
+  if (query?.q?.trim()) {
+    const term = searchRegex(query.q);
+    const events = await Event.find({ title: term }).distinct("_id");
+    const alternatives: Record<string, unknown>[] = [
+      { bookingNumber: term },
+      { status: term },
+      { paymentStatus: term },
+    ];
+    if (Types.ObjectId.isValid(query.q)) alternatives.push({ _id: new Types.ObjectId(query.q) });
+    if (events.length) alternatives.push({ eventId: { $in: events } });
+    filter.$or = alternatives;
+  }
+  const bookingsQuery = Booking.find(filter)
     .sort({
       createdAt: -1,
-    })
-    .lean();
+    });
 
-  return bookings;
+  if (!query) return bookingsQuery.lean();
+
+  const [rows, total] = await Promise.all([
+    bookingsQuery.skip((query.page - 1) * query.limit).limit(query.limit).lean(),
+    Booking.countDocuments(filter),
+  ]);
+  const eventIds = [...new Set(rows.map((row) => row.eventId.toString()))];
+  const events = await Event.find({ _id: { $in: eventIds } }).select("title").lean();
+  const titles = new Map(events.map((event) => [event._id.toString(), event.title]));
+  const data = rows.map((row) => ({ ...row, eventTitle: titles.get(row.eventId.toString()) }));
+
+  return {
+    data,
+    pagination: {
+      page: query.page,
+      limit: query.limit,
+      total,
+      pages: Math.max(1, Math.ceil(total / query.limit)),
+    },
+  };
 };
 
 export const getBookingForActor = async (

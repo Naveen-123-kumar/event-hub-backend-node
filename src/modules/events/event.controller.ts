@@ -21,6 +21,7 @@ import { EventStatus } from "./event.types";
 import { Event } from "./event.model";
 import { EventReport, EventReportStatus } from "./event-report.model";
 import { recordAuditEvent } from "../../audit/audit.service";
+import { searchRegex } from "../../utils/search";
 
 import {
   createEventSchema,
@@ -77,6 +78,9 @@ export const getEventsController = async (req: Request, res: Response) => {
     const page = Number(req.query.page) || 1;
     const limit = Number(req.query.limit) || 9;
     const q = typeof req.query.q === "string" ? req.query.q : undefined;
+    if (q && q.length > 120) {
+      return res.status(400).json({ success: false, message: "Search term cannot exceed 120 characters" });
+    }
     const city = typeof req.query.city === "string" ? req.query.city : undefined;
     const sort = typeof req.query.sort === "string" ? req.query.sort : undefined;
     const order = typeof req.query.order === "string" ? req.query.order : undefined;
@@ -329,6 +333,11 @@ export const eventRegistrationsController = async (req: Request, res: Response) 
       return res.status(401).json({ success: false, message: "Authentication required" });
     }
     const { eventId } = eventIdSchema.parse(req.params);
+    const query = z.object({
+      page: z.coerce.number().int().min(1).default(1),
+      limit: z.coerce.number().int().min(1).max(100).default(50),
+      q: z.string().trim().max(120).optional(),
+    }).parse(req.query);
     const scoped = req.user.role === UserRole.SUPER_ADMIN ? undefined : req.user.organizationId;
     if (req.user.role !== UserRole.SUPER_ADMIN && !scoped) {
       return res.status(403).json({ success: false, message: "Organization access required" });
@@ -337,6 +346,7 @@ export const eventRegistrationsController = async (req: Request, res: Response) 
     const data = await getEventRegistrations(
       eventId,
       req.user.role === UserRole.SUPER_ADMIN ? undefined : eventOrganizationId || scoped,
+      query,
     );
     return res.status(200).json({ success: true, data });
   } catch (error) {
@@ -370,17 +380,51 @@ export const reportEventController = async (req: Request, res: Response) => {
   }
 };
 
-export const listEventReportsController = async (_req: Request, res: Response) => {
+export const listEventReportsController = async (req: Request, res: Response) => {
   try {
-    const reports = await EventReport.find({
+    const query = z.object({
+      page: z.coerce.number().int().min(1).default(1),
+      limit: z.coerce.number().int().min(1).max(100).default(20),
+      q: z.string().trim().max(120).optional(),
+    }).parse(req.query);
+    const filter: Record<string, unknown> = {
       status: { $in: [EventReportStatus.OPEN, EventReportStatus.UNDER_REVIEW] },
-    })
-      .populate("eventId", "title organizationId status")
-      .populate("reporterId", "email")
-      .sort({ createdAt: -1 })
-      .limit(100)
-      .lean();
-    return res.status(200).json({ success: true, data: reports });
+    };
+    if (query.q?.trim()) {
+      const term = searchRegex(query.q);
+      const [events, reporters] = await Promise.all([
+        Event.find({ title: term }).distinct("_id"),
+        User.find({ $or: [{ email: term }, { name: term }] }).distinct("_id"),
+      ]);
+      const alternatives: Record<string, unknown>[] = [
+        { reason: term },
+        { reviewNote: term },
+      ];
+      if (Types.ObjectId.isValid(query.q)) alternatives.push({ _id: new Types.ObjectId(query.q) });
+      if (events.length) alternatives.push({ eventId: { $in: events } });
+      if (reporters.length) alternatives.push({ reporterId: { $in: reporters } });
+      filter.$or = alternatives;
+    }
+    const [reports, total] = await Promise.all([
+      EventReport.find(filter)
+        .populate("eventId", "title organizationId status")
+        .populate("reporterId", "email")
+        .sort({ createdAt: -1 })
+        .skip((query.page - 1) * query.limit)
+        .limit(query.limit)
+        .lean(),
+      EventReport.countDocuments(filter),
+    ]);
+    return res.status(200).json({
+      success: true,
+      data: reports,
+      pagination: {
+        page: query.page,
+        limit: query.limit,
+        total,
+        pages: Math.max(1, Math.ceil(total / query.limit)),
+      },
+    });
   } catch (error) {
     return res.status(500).json({
       success: false,

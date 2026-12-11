@@ -98,6 +98,7 @@ organizationSchema.index({
   name: "text",
   description: "text",
 });
+organizationSchema.index({ createdAt: -1 });
 
 export const Organization = model<IOrganization>(
   "Organization",

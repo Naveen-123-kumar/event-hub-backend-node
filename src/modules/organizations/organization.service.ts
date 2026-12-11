@@ -1,6 +1,7 @@
 import { Types } from "mongoose";
 
 import { Organization } from "./organization.model";
+import { searchRegex } from "../../utils/search";
 
 import {
   CreateOrganizationInput,
@@ -28,14 +29,50 @@ export const createOrganization = async (
   return organization;
 };
 
-export const getOrganizations = async () => {
+export async function getOrganizations(): Promise<Awaited<ReturnType<typeof Organization.find>>> {
   return Organization.find()
     .populate("createdBy", "email role")
     .populate("updatedBy", "email role")
     .sort({
       createdAt: -1,
     });
-};
+}
+
+export async function searchOrganizations(query: {
+  page: number;
+  limit: number;
+  search?: string;
+}) {
+  const filter: Record<string, unknown> = {};
+  if (query.search) {
+    const term = searchRegex(query.search);
+    filter.$or = [
+      { name: term },
+      { slug: term },
+      { email: term },
+      { phone: term },
+      { description: term },
+    ];
+  }
+  const [data, total] = await Promise.all([
+    Organization.find(filter)
+      .populate("createdBy", "email role")
+      .populate("updatedBy", "email role")
+      .sort({ createdAt: -1 })
+      .skip((query.page - 1) * query.limit)
+      .limit(query.limit),
+    Organization.countDocuments(filter),
+  ]);
+  return {
+    data,
+    pagination: {
+      page: query.page,
+      limit: query.limit,
+      total,
+      pages: Math.max(1, Math.ceil(total / query.limit)),
+    },
+  };
+}
 
 export const getOrganizationById = async (organizationId: string) => {
   if (!Types.ObjectId.isValid(organizationId)) {

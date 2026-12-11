@@ -3,6 +3,7 @@ import { Booking } from "../bookings/booking.model";
 import { User } from "../modules/auth/auth.model";
 import { UserRole } from "../modules/auth/auth.types";
 import { SupportTicket, SupportTicketStatus } from "./support.model";
+import { searchRegex } from "../utils/search";
 
 type Actor = { id: string; role: UserRole; organizationId?: string };
 
@@ -43,10 +44,24 @@ export async function createSupportTicket(
 
 export async function listSupportTickets(
   actor: Actor,
-  query: { page: number; limit: number; status?: SupportTicketStatus },
+  query: { page: number; limit: number; status?: SupportTicketStatus; q?: string },
 ) {
   const filter = actorTicketFilter(actor) as Record<string, unknown>;
   if (query.status) filter.status = query.status;
+  if (query.q?.trim()) {
+    const term = searchRegex(query.q);
+    const users = await User.find({ $or: [{ email: term }, { name: term }] }).distinct("_id");
+    const alternatives: Record<string, unknown>[] = [
+      { subject: term },
+      { description: term },
+      { bookingId: term },
+      { status: term },
+      { priority: term },
+    ];
+    if (Types.ObjectId.isValid(query.q)) alternatives.push({ _id: new Types.ObjectId(query.q) });
+    if (users.length) alternatives.push({ userId: { $in: users } });
+    filter.$or = alternatives;
+  }
   const [data, total] = await Promise.all([
     SupportTicket.find(filter)
       .populate("userId", "email")

@@ -1,6 +1,7 @@
 import { Types } from "mongoose";
 import { AuditLog } from "./audit.model";
 import { UserRole } from "../modules/auth/auth.types";
+import { searchRegex } from "../utils/search";
 
 export interface AuditActor {
   id: string;
@@ -44,11 +45,24 @@ export async function listAuditEvents(query: {
   action?: string;
   targetType?: string;
   targetId?: string;
+  q?: string;
 }) {
   const filter: Record<string, unknown> = {};
   if (query.action) filter.action = query.action;
   if (query.targetType) filter.targetType = query.targetType;
   if (query.targetId) filter.targetId = query.targetId;
+  if (query.q?.trim()) {
+    const term = searchRegex(query.q);
+    filter.$or = [
+      { actorEmail: term },
+      { actorRole: term },
+      { action: term },
+      { targetType: term },
+      { targetId: term },
+      { reason: term },
+      { requestId: term },
+    ];
+  }
   const [data, total] = await Promise.all([
     AuditLog.find(filter)
       .sort({ createdAt: -1 })

@@ -4,21 +4,48 @@ import { Booking } from "../bookings/booking.model";
 import { Payment } from "./payment.model";
 import { PaymentStatus } from "./payment.types";
 import { PaymentRefund } from "./payment-admin.model";
+import { Event } from "../modules/events/event.model";
+import { searchRegex } from "../utils/search";
 
 export async function listPlatformPayments(input: {
   page: number;
   limit: number;
   organizationId?: string;
   status?: PaymentStatus;
+  q?: string;
 }) {
   const where: Record<string | symbol, unknown> = {};
   if (input.status) where.status = input.status;
+  let scopedOrganizationId: Types.ObjectId | undefined;
   if (input.organizationId) {
     if (!Types.ObjectId.isValid(input.organizationId)) throw new Error("Invalid organization ID");
-    const bookingIds = await Booking.find({
-      organizationId: new Types.ObjectId(input.organizationId),
-    }).distinct("_id");
+    scopedOrganizationId = new Types.ObjectId(input.organizationId);
+    const bookingIds = await Booking.find({ organizationId: scopedOrganizationId }).distinct("_id");
     where.bookingId = { [Op.in]: bookingIds.map((id) => id.toString()) };
+  }
+  if (input.q?.trim()) {
+    const term = input.q.trim().replace(/[\\%_]/g, "\\$&");
+    const regex = searchRegex(input.q);
+    const eventIds = await Event.find({
+      title: regex,
+      ...(scopedOrganizationId ? { organizationId: scopedOrganizationId } : {}),
+    }).distinct("_id");
+    const matchingBookingIds = await Booking.find({
+      ...(scopedOrganizationId ? { organizationId: scopedOrganizationId } : {}),
+      $or: [
+        { bookingNumber: regex },
+        ...(eventIds.length ? [{ eventId: { $in: eventIds } }] : []),
+      ],
+    }).distinct("_id");
+    where[Op.or] = [
+      { bookingId: { [Op.like]: `%${term}%` } },
+      { razorpayOrderId: { [Op.like]: `%${term}%` } },
+      { razorpayPaymentId: { [Op.like]: `%${term}%` } },
+      { status: { [Op.like]: `%${term}%` } },
+      ...(matchingBookingIds.length
+        ? [{ bookingId: { [Op.in]: matchingBookingIds.map((id) => id.toString()) } }]
+        : []),
+    ];
   }
   const { rows, count } = await Payment.findAndCountAll({
     where,

@@ -118,4 +118,8 @@ eventSchema.index({
   startDate: 1,
 });
 
+eventSchema.index({ title: 1 });
+eventSchema.index({ city: 1 });
+eventSchema.index({ venue: 1 });
+
 export const Event = model<IEvent>("Event", eventSchema);

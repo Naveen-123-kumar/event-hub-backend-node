@@ -39,4 +39,5 @@ eventReportSchema.index(
   { reporterId: 1, eventId: 1 },
   { unique: true, partialFilterExpression: { status: EventReportStatus.OPEN } },
 );
+eventReportSchema.index({ status: 1, createdAt: -1 });
 export const EventReport = model<IEventReport>("EventReport", eventReportSchema);

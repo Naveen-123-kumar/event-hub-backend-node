@@ -3,6 +3,8 @@ import { after, before, beforeEach, describe, it } from "node:test";
 import request from "supertest";
 import app from "../../app";
 import { AuditLog } from "../../audit/audit.model";
+import { Booking } from "../../bookings/booking.model";
+import { BookingStatus, PaymentStatus } from "../../bookings/booking.types";
 import { Otp, RefreshToken, User } from "../../modules/auth/auth.model";
 import { UserRole } from "../../modules/auth/auth.types";
 import { Organization } from "../../modules/organizations/organization.model";
@@ -49,6 +51,126 @@ describe("HTTP API", () => {
     });
     assert.equal(response.status, 400);
     assert.equal(response.body.success, false);
+  });
+
+  it("searches records without crossing organization boundaries", async () => {
+      const creator = await User.create({
+        email: "search-creator@example.com",
+        password: "hashed-password",
+        isEmailVerified: true,
+        role: UserRole.SUPER_ADMIN,
+      });
+      const organization = await Organization.create({
+        name: "Search Organization",
+        slug: "search-organization",
+        status: OrganizationStatus.ACTIVE,
+        createdBy: creator._id,
+      });
+      const otherOrganization = await Organization.create({
+        name: "Other Search Organization",
+        slug: "other-search-organization",
+        status: OrganizationStatus.ACTIVE,
+        createdBy: creator._id,
+      });
+      const actor = await User.create({
+        email: "search-admin@example.com",
+        password: "hashed-password",
+        isEmailVerified: true,
+        role: UserRole.ORGANIZATION_ADMIN,
+        organizationId: organization._id,
+      });
+      await User.create({
+        name: "Jamie Jazz",
+        email: "jamie-jazz@example.com",
+        password: "hashed-password",
+        isEmailVerified: true,
+        role: UserRole.EVENT_MANAGER,
+        organizationId: organization._id,
+      });
+      await User.create({
+        name: "Jamie Jazz Other",
+        email: "jamie-other@example.com",
+        password: "hashed-password",
+        isEmailVerified: true,
+        role: UserRole.EVENT_MANAGER,
+        organizationId: otherOrganization._id,
+      });
+      const ownEvent = await Event.create({
+        title: "Jazz Festival",
+        venue: "Main Hall",
+        city: "Hyderabad",
+        startDate: new Date("2027-01-01T10:00:00.000Z"),
+        endDate: new Date("2027-01-01T12:00:00.000Z"),
+        capacity: 100,
+        organizationId: organization._id,
+        createdBy: actor._id,
+        status: EventStatus.DRAFT,
+      });
+      await Event.create({
+        title: "Jazz Festival Other",
+        venue: "Other Hall",
+        city: "Mumbai",
+        startDate: new Date("2027-01-02T10:00:00.000Z"),
+        endDate: new Date("2027-01-02T12:00:00.000Z"),
+        capacity: 100,
+        organizationId: otherOrganization._id,
+        createdBy: creator._id,
+        status: EventStatus.DRAFT,
+      });
+      await Booking.create({
+        bookingNumber: "BK-SEARCH-OWN",
+        userId: actor._id,
+        organizationId: organization._id,
+        eventId: ownEvent._id,
+        items: [{
+          ticketId: new Event()._id,
+          ticketName: "General",
+          quantity: 1,
+          unitPrice: 10,
+          totalPrice: 10,
+        }],
+        totalAmount: 10,
+        status: BookingStatus.CONFIRMED,
+        paymentStatus: PaymentStatus.SUCCESS,
+        expiresAt: new Date(Date.now() + 60_000),
+      });
+
+      const sessionId = "search-admin-session";
+      await RefreshToken.create({
+        userId: actor._id,
+        token: "search-admin-refresh-token",
+        familyId: "search-admin-family",
+        sessionId,
+        expiresAt: new Date(Date.now() + 60_000),
+      });
+      const token = generateAccessToken({
+        userId: actor._id.toString(),
+        role: UserRole.ORGANIZATION_ADMIN,
+        organizationId: organization._id.toString(),
+        sessionId,
+      });
+      const authorization = `Bearer ${token}`;
+
+      const managers = await request(app)
+        .get("/api/users/event-managers?page=1&limit=20&search=jamie")
+        .set("Authorization", authorization);
+      assert.equal(managers.status, 200, managers.body.message);
+      assert.equal(managers.body.data.length, 1);
+      assert.equal(managers.body.data[0].email, "jamie-jazz@example.com");
+
+      const events = await request(app)
+        .get("/api/events?page=1&limit=20&q=Jazz")
+        .set("Authorization", authorization);
+      assert.equal(events.status, 200, events.body.message);
+      assert.equal(events.body.data.length, 1);
+      assert.equal(events.body.data[0]._id, ownEvent._id.toString());
+
+      const bookings = await request(app)
+        .get("/api/bookings?page=1&limit=20&q=Jazz")
+        .set("Authorization", authorization);
+      assert.equal(bookings.status, 200, bookings.body.message);
+      assert.equal(bookings.body.data.length, 1);
+      assert.equal(bookings.body.data[0].eventTitle, "Jazz Festival");
   });
 
   it("writes audit logs with the ID of a populated organization during user updates", async () => {

@@ -12,6 +12,7 @@ import {
 const querySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
+  q: z.string().trim().max(120).optional(),
 });
 const broadcastSchema = z.object({
   title: z.string().trim().min(2).max(160),
@@ -25,7 +26,7 @@ export async function listNotificationsController(req: Request, res: Response) {
     const query = querySchema.parse(req.query);
     return res.status(200).json({
       success: true,
-      ...(await listNotifications(req.user.id, query.page, query.limit)),
+      ...(await listNotifications(req.user.id, query.page, query.limit, query.q)),
     });
   } catch (error) {
     return res.status(400).json({

@@ -16,6 +16,14 @@ import {
   updateOrganizationStatus,
 } from "./organization.service";
 import { recordAuditEvent } from "../../audit/audit.service";
+import { z } from "zod";
+import { searchOrganizations } from "./organization.service";
+
+const listQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+  search: z.string().trim().max(120).optional(),
+});
 
 export const createOrganizationController = async (
   req: Request,
@@ -60,18 +68,43 @@ export const createOrganizationController = async (
 
 export const getOrganizationsController = async (req: Request, res: Response) => {
   try {
+    const wantsPagination = ["page", "limit", "search"].some((key) => req.query[key] !== undefined);
+    const query = wantsPagination ? listQuerySchema.parse(req.query) : undefined;
     if (req.user && req.user.role !== "super_admin") {
       if (!req.user.organizationId) {
-        return res.status(200).json({ success: true, data: [] });
+        return res.status(200).json({
+          success: true,
+          data: [],
+          ...(query
+            ? { pagination: { page: query.page, limit: query.limit, total: 0, pages: 1 } }
+            : {}),
+        });
       }
       const organization = await getOrganizationById(req.user.organizationId);
-      return res.status(200).json({ success: true, data: [organization] });
+      const matches = !query?.search || searchRegexForOrganization(query.search, organization);
+      const data = matches ? [organization] : [];
+      return res.status(200).json({
+        success: true,
+        data: query ? data.slice((query.page - 1) * query.limit, query.page * query.limit) : data,
+        ...(query
+          ? {
+              pagination: {
+                page: query.page,
+                limit: query.limit,
+                total: data.length,
+                pages: Math.max(1, Math.ceil(data.length / query.limit)),
+              },
+            }
+          : {}),
+      });
     }
-    const organizations = await getOrganizations();
+    const organizations = query
+      ? await searchOrganizations(query)
+      : await getOrganizations();
 
     return res.status(200).json({
       success: true,
-      data: organizations,
+      ...(Array.isArray(organizations) ? { data: organizations } : organizations),
     });
   } catch (error) {
     return res.status(500).json({
@@ -83,6 +116,12 @@ export const getOrganizationsController = async (req: Request, res: Response) =>
     });
   }
 };
+
+function searchRegexForOrganization(search: string, organization: { name: string; slug: string; email?: string; phone?: string; description?: string }) {
+  const term = search.toLocaleLowerCase();
+  return [organization.name, organization.slug, organization.email, organization.phone, organization.description]
+    .some((value) => value?.toLocaleLowerCase().includes(term));
+}
 
 export const getOrganizationController = async (
   req: Request,

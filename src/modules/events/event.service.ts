@@ -1,4 +1,5 @@
 import { Types } from "mongoose";
+import { searchRegex } from "../../utils/search";
 
 import { Event } from "./event.model";
 import { CreateEventInput, EventStatus, UpdateEventInput } from "./event.types";
@@ -93,10 +94,10 @@ export const getEvents = async (query: ListEventsQuery = {}) => {
     };
   }
   if (query.city) {
-    filter.city = new RegExp(query.city, "i");
+    filter.city = searchRegex(query.city);
   }
   if (query.q?.trim()) {
-    const term = new RegExp(query.q.trim(), "i");
+    const term = searchRegex(query.q);
     filter.$or = [{ title: term }, { venue: term }, { city: term }];
   }
 

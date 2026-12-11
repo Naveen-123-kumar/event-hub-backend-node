@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 import { UserRole } from "../modules/auth/auth.types";
+import { z } from "zod";
 import {
   createBooking,
   getBookingForActor,
@@ -7,6 +8,12 @@ import {
   cancelBooking,
   listBookings,
 } from "./booking.service";
+
+const listQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+  q: z.string().trim().max(120).optional(),
+});
 
 export const createBookingController = async (req: Request, res: Response) => {
   try {
@@ -42,11 +49,13 @@ export const getMyBookingsController = async (req: Request, res: Response) => {
       });
     }
 
-    const bookings = await getMyBookings(userId);
+    const hasQuery = ["page", "limit", "q"].some((key) => req.query[key] !== undefined);
+    const query = hasQuery ? listQuerySchema.parse(req.query) : undefined;
+    const bookings = await getMyBookings(userId, query);
 
     return res.status(200).json({
       message: "Bookings fetched successfully",
-      data: bookings,
+      ...(Array.isArray(bookings) ? { data: bookings } : bookings),
     });
   } catch (error) {
     return res.status(400).json({
@@ -65,10 +74,10 @@ export const listBookingsController = async (req: Request, res: Response) => {
     if (!scoped && req.user.role !== UserRole.SUPER_ADMIN) {
       return res.status(403).json({ success: false, message: "Organization access required" });
     }
+    const query = listQuerySchema.parse(req.query);
     const result = await listBookings({
       organizationId: scoped,
-      page: Number(req.query.page) || 1,
-      limit: Number(req.query.limit) || 20,
+      ...query,
     });
     return res.status(200).json({ success: true, ...result });
   } catch (error) {

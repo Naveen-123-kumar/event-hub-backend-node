@@ -9,6 +9,7 @@ import {
   TicketStatus,
   UpdateTicketInput,
 } from "./ticket.types";
+import { searchRegex } from "../utils/search";
 
 export const createTicket = async (
   eventId: string,
@@ -79,7 +80,7 @@ export const getEventTickets = async (
     filter.organizationId = organizationId;
   }
   if (query.q?.trim()) {
-    filter.name = new RegExp(query.q.trim(), "i");
+    filter.name = searchRegex(query.q);
   }
 
   const field = query.sort === "name" ? "name" : "price";

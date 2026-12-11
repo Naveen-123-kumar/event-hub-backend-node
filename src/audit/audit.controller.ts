@@ -8,6 +8,7 @@ const querySchema = z.object({
   action: z.string().trim().min(1).max(120).optional(),
   targetType: z.string().trim().min(1).max(80).optional(),
   targetId: z.string().trim().min(1).max(120).optional(),
+  q: z.string().trim().max(120).optional(),
 });
 
 export async function listAuditEventsController(req: Request, res: Response) {

@@ -183,6 +183,9 @@ userSchema.index(
     name: "authProvider_1_providerId_1",
   },
 );
+userSchema.index({ organizationId: 1, role: 1, createdAt: -1 });
+userSchema.index({ name: 1 });
+userSchema.index({ phone: 1 });
 
 const refreshTokenSchema = new Schema<IRefreshToken>(
   {
