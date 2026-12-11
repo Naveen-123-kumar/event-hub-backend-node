@@ -15,8 +15,24 @@ export interface GetUsersQuery {
 }
 
 export interface UpdateUserInput {
+  name?: string;
+  phone?: string;
   email?: string;
   organizationId?: string | null;
+}
+
+export interface CreateEventManagerInput {
+  name: string;
+  email: string;
+  phone?: string;
+  password: string;
+  organizationId?: string;
+}
+
+export interface UpdateEventManagerInput {
+  name?: string;
+  email?: string;
+  phone?: string;
 }
 
 export interface UpdateUserRoleInput {

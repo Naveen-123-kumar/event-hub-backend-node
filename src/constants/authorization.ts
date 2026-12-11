@@ -17,6 +17,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     Permission.USER_DELETE,
     Permission.USER_ASSIGN_ROLE,
     Permission.USER_MANAGE_STATUS,
+    Permission.EVENT_MANAGER_MANAGE,
     Permission.ROLE_VIEW,
 
     Permission.EVENT_CREATE,
@@ -59,6 +60,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     Permission.USER_VIEW,
     Permission.USER_UPDATE,
     Permission.USER_ASSIGN_ROLE,
+    Permission.EVENT_MANAGER_MANAGE,
 
     Permission.EVENT_CREATE,
     Permission.EVENT_VIEW,

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { utcDateTimeSchema } from "../../utils/date-time.schema";
 
 const eventFields = {
   title: z
@@ -17,9 +18,9 @@ const eventFields = {
 
   city: z.string().trim().min(2, "City is required").max(100),
 
-  startDate: z.coerce.date(),
+  startDate: utcDateTimeSchema,
 
-  endDate: z.coerce.date(),
+  endDate: utcDateTimeSchema,
 
   capacity: z.number().int().positive("Capacity must be greater than zero"),
 

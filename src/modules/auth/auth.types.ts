@@ -24,6 +24,7 @@ export enum Permission {
   USER_DELETE = "user:delete",
   USER_ASSIGN_ROLE = "user:assign_role",
   USER_MANAGE_STATUS = "user:manage_status",
+  EVENT_MANAGER_MANAGE = "event_manager:manage",
   ROLE_VIEW = "role:view",
 
   EVENT_CREATE = "event:create",

@@ -1,7 +1,11 @@
 import { Request, Response } from "express";
 import {
+  createEventManagerSchema,
   createOrganizationAdminSchema,
   getUsersQuerySchema,
+  updateEventManagerAssignmentsSchema,
+  updateEventManagerSchema,
+  updateEventManagerStatusSchema,
   updateUserRoleSchema,
   updateUserSchema,
   updateUserStatusSchema,
@@ -10,14 +14,20 @@ import {
 
 import {
   createOrganizationAdmin,
+  createEventManager,
   deleteUser,
+  getEventManagerAssignments,
+  getEventManagers,
   getUserById,
   getUsers,
+  updateEventManager,
+  updateEventManagerAssignments,
   updateUser,
   updateUserRole,
   updateUserStatus,
 } from "./user.service";
 import { recordAuditEvent } from "../../audit/audit.service";
+import { httpStatus } from "../events/event-access";
 
 function auditOrganizationId(value: unknown): string | undefined {
   if (value === null || value === undefined) return undefined;
@@ -37,6 +47,12 @@ export const createOrganizationAdminController = async (
       return res.status(401).json({
         success: false,
         message: "Authentication required",
+      });
+    }
+    if (req.user.role !== "super_admin") {
+      return res.status(403).json({
+        success: false,
+        message: "Only a Super Admin can create Organization Admin accounts",
       });
     }
 
@@ -68,6 +84,182 @@ export const createOrganizationAdminController = async (
         error instanceof Error
           ? error.message
           : "Failed to create Organization Admin",
+    });
+  }
+};
+
+export const getEventManagersController = async (req: Request, res: Response) => {
+  try {
+    if (!req.user) {
+      return res.status(401).json({ success: false, message: "Authentication required" });
+    }
+    const query = getUsersQuerySchema.parse(req.query);
+    const result = await getEventManagers(
+      {
+        page: query.page,
+        limit: query.limit,
+        search: query.search,
+        organizationId: query.organizationId,
+      },
+      { userId: req.user.id, role: req.user.role, organizationId: req.user.organizationId },
+    );
+    return res.status(200).json({
+      success: true,
+      data: result.users,
+      pagination: result.pagination,
+    });
+  } catch (error) {
+    return res.status(httpStatus(error)).json({
+      success: false,
+      message: error instanceof Error ? error.message : "Failed to fetch Event Managers",
+    });
+  }
+};
+
+export const createEventManagerController = async (req: Request, res: Response) => {
+  try {
+    if (!req.user) {
+      return res.status(401).json({ success: false, message: "Authentication required" });
+    }
+    const data = createEventManagerSchema.parse(req.body);
+    const user = await createEventManager(data, {
+      userId: req.user.id,
+      role: req.user.role,
+      organizationId: req.user.organizationId,
+    });
+    await recordAuditEvent({
+      actor: req.user,
+      action: "user.event_manager_created",
+      targetType: "user",
+      targetId: String(user.id),
+      organizationId: auditOrganizationId(user.organizationId),
+      metadata: { role: user.role },
+      requestId: req.header("x-request-id"),
+      ipAddress: req.ip,
+    });
+    return res.status(201).json({
+      success: true,
+      message: "Event Manager created successfully",
+      data: user,
+    });
+  } catch (error) {
+    return res.status(httpStatus(error)).json({
+      success: false,
+      message: error instanceof Error ? error.message : "Failed to create Event Manager",
+    });
+  }
+};
+
+export const updateEventManagerController = async (req: Request, res: Response) => {
+  try {
+    if (!req.user) {
+      return res.status(401).json({ success: false, message: "Authentication required" });
+    }
+    const { userId } = userIdSchema.parse(req.params);
+    const data = updateEventManagerSchema.parse(req.body);
+    const user = await updateEventManager(userId, data, {
+      userId: req.user.id,
+      role: req.user.role,
+      organizationId: req.user.organizationId,
+    });
+    await recordAuditEvent({
+      actor: req.user,
+      action: "user.event_manager_updated",
+      targetType: "user",
+      targetId: userId,
+      organizationId: auditOrganizationId(user.organizationId),
+      metadata: { fields: Object.keys(data) },
+      requestId: req.header("x-request-id"),
+      ipAddress: req.ip,
+    });
+    return res.status(200).json({ success: true, data: user });
+  } catch (error) {
+    return res.status(httpStatus(error)).json({
+      success: false,
+      message: error instanceof Error ? error.message : "Failed to update Event Manager",
+    });
+  }
+};
+
+export const updateEventManagerStatusController = async (req: Request, res: Response) => {
+  try {
+    if (!req.user) {
+      return res.status(401).json({ success: false, message: "Authentication required" });
+    }
+    const { userId } = userIdSchema.parse(req.params);
+    const data = updateEventManagerStatusSchema.parse(req.body);
+    const user = await updateUserStatus(userId, data, {
+      userId: req.user.id,
+      role: req.user.role,
+      organizationId: req.user.organizationId,
+    });
+    await recordAuditEvent({
+      actor: req.user,
+      action: data.accountStatus === "blocked" ? "user.event_manager_deactivated" : "user.event_manager_activated",
+      targetType: "user",
+      targetId: userId,
+      organizationId: auditOrganizationId(user.organizationId),
+      reason: data.reason,
+      metadata: { accountStatus: user.accountStatus },
+      requestId: req.header("x-request-id"),
+      ipAddress: req.ip,
+    });
+    return res.status(200).json({ success: true, data: user });
+  } catch (error) {
+    return res.status(httpStatus(error)).json({
+      success: false,
+      message: error instanceof Error ? error.message : "Failed to update Event Manager status",
+    });
+  }
+};
+
+export const getEventManagerAssignmentsController = async (req: Request, res: Response) => {
+  try {
+    if (!req.user) {
+      return res.status(401).json({ success: false, message: "Authentication required" });
+    }
+    const { userId } = userIdSchema.parse(req.params);
+    const eventIds = await getEventManagerAssignments(userId, {
+      userId: req.user.id,
+      role: req.user.role,
+      organizationId: req.user.organizationId,
+    });
+    return res.status(200).json({ success: true, data: { eventIds } });
+  } catch (error) {
+    return res.status(httpStatus(error)).json({
+      success: false,
+      message: error instanceof Error ? error.message : "Failed to fetch Event Manager assignments",
+    });
+  }
+};
+
+export const updateEventManagerAssignmentsController = async (req: Request, res: Response) => {
+  try {
+    if (!req.user) {
+      return res.status(401).json({ success: false, message: "Authentication required" });
+    }
+    const { userId } = userIdSchema.parse(req.params);
+    const { eventIds } = updateEventManagerAssignmentsSchema.parse(req.body);
+    const assignedEventIds = await updateEventManagerAssignments(userId, eventIds, {
+      userId: req.user.id,
+      role: req.user.role,
+      organizationId: req.user.organizationId,
+    });
+    await recordAuditEvent({
+      actor: req.user,
+      action: "user.event_manager_events_assigned",
+      targetType: "user",
+      targetId: userId,
+      organizationId: req.user.organizationId,
+      metadata: { eventIds: assignedEventIds },
+      requestId: req.header("x-request-id"),
+      ipAddress: req.ip,
+    });
+    return res.status(200).json({ success: true, data: { eventIds: assignedEventIds } });
+  } catch (error) {
+    return res.status(httpStatus(error)).json({
+      success: false,
+      message: error instanceof Error ? error.message : "Failed to assign events",
     });
   }
 };

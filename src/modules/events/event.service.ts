@@ -2,11 +2,15 @@ import { Types } from "mongoose";
 
 import { Event } from "./event.model";
 import { CreateEventInput, EventStatus, UpdateEventInput } from "./event.types";
+import { User } from "../auth/auth.model";
+import { UserRole } from "../auth/auth.types";
+import { Ticket } from "../../tickets/ticket.model";
 
 export const createEvent = async (
   data: CreateEventInput,
   organizationId: string,
   createdBy: string,
+  assignToCreator = false,
 ) => {
   if (!Types.ObjectId.isValid(organizationId)) {
     throw new Error("Invalid organization ID");
@@ -24,6 +28,23 @@ export const createEvent = async (
     registeredCount: 0,
   });
 
+  if (assignToCreator) {
+    const assignment = await User.updateOne(
+      {
+        _id: new Types.ObjectId(createdBy),
+        role: UserRole.EVENT_MANAGER,
+        organizationId: new Types.ObjectId(organizationId),
+      },
+      { $addToSet: { assignedEventIds: event._id } },
+    );
+    if (assignment.matchedCount !== 1) {
+      await Event.deleteOne({ _id: event._id });
+      const error = new Error("Event Manager is not associated with this organization");
+      Object.assign(error, { statusCode: 403 });
+      throw error;
+    }
+  }
+
   return event;
 };
 export interface ListEventsQuery {
@@ -32,6 +53,7 @@ export interface ListEventsQuery {
   q?: string;
   city?: string;
   status?: string;
+  assignedEventIds?: string[];
   page?: number;
   limit?: number;
   sort?: string;
@@ -64,6 +86,11 @@ export const getEvents = async (query: ListEventsQuery = {}) => {
   }
   if (query.organizationId && Types.ObjectId.isValid(query.organizationId)) {
     filter.organizationId = new Types.ObjectId(query.organizationId);
+  }
+  if (query.assignedEventIds !== undefined) {
+    filter._id = {
+      $in: query.assignedEventIds.filter((id) => Types.ObjectId.isValid(id)).map((id) => new Types.ObjectId(id)),
+    };
   }
   if (query.city) {
     filter.city = new RegExp(query.city, "i");
@@ -146,24 +173,36 @@ export const updateEvent = async (
     throw new Error("Invalid event ID");
   }
 
-  const event = await Event.findOneAndUpdate(
-    {
-      _id: eventId,
-      organizationId,
-    },
-    {
-      $set: data,
-    },
-    {
-      new: true,
-      runValidators: true,
-    },
-  );
+  const event = await Event.findOne({ _id: eventId, organizationId });
 
   if (!event) {
     throw new Error("Event not found");
   }
+  if (event.status === EventStatus.CANCELLED) {
+    throw new Error("Cancelled events cannot be edited");
+  }
 
+  const startDate = data.startDate ?? event.startDate;
+  const endDate = data.endDate ?? event.endDate;
+  if (endDate.getTime() <= startDate.getTime()) {
+    throw new Error("Event end date must be after start date");
+  }
+
+  if (
+    data.startDate &&
+    data.startDate.getTime() !== event.startDate.getTime()
+  ) {
+    const conflictingTicket = await Ticket.exists({
+      eventId: event._id,
+      saleEndDate: { $gte: startDate },
+    });
+    if (conflictingTicket) {
+      throw new Error("Ticket sale must end before the event starts");
+    }
+  }
+
+  event.set(data);
+  await event.save();
   return event;
 };
 

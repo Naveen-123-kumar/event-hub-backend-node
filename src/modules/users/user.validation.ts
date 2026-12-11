@@ -16,6 +16,33 @@ export const createOrganizationAdminSchema = z.object({
     .regex(/^[0-9a-fA-F]{24}$/, "Invalid organization ID"),
 });
 
+export const createEventManagerSchema = z.object({
+  name: z.string().trim().min(1).max(100),
+  email: z.string().trim().email("Invalid email address"),
+  phone: z.string().trim().max(30).optional(),
+  password: z.string().min(8).max(100),
+  organizationId: z.string().regex(/^[0-9a-fA-F]{24}$/, "Invalid organization ID").optional(),
+});
+
+export const updateEventManagerSchema = z.object({
+  name: z.string().trim().min(1).max(100).optional(),
+  email: z.string().trim().email("Invalid email address").optional(),
+  phone: z.string().trim().max(30).optional(),
+}).refine((value) => Object.keys(value).length > 0, {
+  message: "Provide at least one field to update",
+});
+
+export const updateEventManagerAssignmentsSchema = z.object({
+  eventIds: z.array(z.string().regex(/^[0-9a-fA-F]{24}$/, "Invalid event ID")).max(500),
+});
+
+export const updateEventManagerStatusSchema = z.object({
+  accountStatus: z.nativeEnum(AccountStatus),
+  reason: z.string().trim().min(5).max(500).optional(),
+}).refine((value) => value.accountStatus !== AccountStatus.BLOCKED || Boolean(value.reason), {
+  message: "A reason is required when deactivating an account",
+});
+
 export const getUsersQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
 
@@ -36,6 +63,8 @@ export const userIdSchema = z.object({
 });
 
 export const updateUserSchema = z.object({
+  name: z.string().trim().min(1).max(100).optional(),
+  phone: z.string().trim().max(30).optional(),
   email: z.string().trim().email("Invalid email address").optional(),
 
   organizationId: z

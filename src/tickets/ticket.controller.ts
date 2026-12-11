@@ -7,7 +7,8 @@ import {
   updateTicket,
 } from "./ticket.service";
 
-import { actorOrganizationId } from "../modules/events/event-access";
+import { actorOrganizationId, httpStatus } from "../modules/events/event-access";
+import { UserRole } from "../modules/auth/auth.types";
 import {
   createTicketSchema,
   eventIdSchema,
@@ -32,7 +33,7 @@ export const createTicketController = async (req: Request, res: Response) => {
       data: ticket,
     });
   } catch (error) {
-    return res.status(400).json({
+    return res.status(httpStatus(error)).json({
       success: false,
       message:
         error instanceof Error ? error.message : "Failed to create ticket",
@@ -45,7 +46,14 @@ export const getEventTicketsController = async (
 ) => {
   try {
     const { eventId } = eventIdSchema.parse(req.params);
-    const tickets = await getEventTickets(eventId, req.user?.organizationId, {
+    const organizationId = req.user && [
+      UserRole.SUPER_ADMIN,
+      UserRole.ORGANIZATION_ADMIN,
+      UserRole.EVENT_MANAGER,
+    ].includes(req.user.role as UserRole)
+      ? await actorOrganizationId(req.user, { eventId })
+      : req.user?.organizationId;
+    const tickets = await getEventTickets(eventId, organizationId, {
       q: typeof req.query.q === "string" ? req.query.q : undefined,
       page: Number(req.query.page) || 1,
       limit: Number(req.query.limit) || 50,
@@ -58,7 +66,7 @@ export const getEventTicketsController = async (
       pagination: tickets.pagination,
     });
   } catch (error) {
-    return res.status(400).json({
+    return res.status(httpStatus(error)).json({
       success: false,
       message:
         error instanceof Error ? error.message : "Failed to fetch tickets",
@@ -68,13 +76,20 @@ export const getEventTicketsController = async (
 export const getTicketController = async (req: Request, res: Response) => {
   try {
     const { ticketId } = ticketIdSchema.parse(req.params);
-    const ticket = await getTicketById(ticketId, req.user?.organizationId);
+    const organizationId = req.user && [
+      UserRole.SUPER_ADMIN,
+      UserRole.ORGANIZATION_ADMIN,
+      UserRole.EVENT_MANAGER,
+    ].includes(req.user.role as UserRole)
+      ? await actorOrganizationId(req.user, { ticketId })
+      : req.user?.organizationId;
+    const ticket = await getTicketById(ticketId, organizationId);
     return res.status(200).json({
       success: true,
       data: ticket,
     });
   } catch (error) {
-    return res.status(400).json({
+    return res.status(httpStatus(error)).json({
       success: false,
       message:
         error instanceof Error ? error.message : "Failed to fetch ticket",
@@ -97,7 +112,7 @@ export const updateTicketController = async (req: Request, res: Response) => {
       data: ticket,
     });
   } catch (error) {
-    return res.status(400).json({
+    return res.status(httpStatus(error)).json({
       success: false,
       message:
         error instanceof Error ? error.message : "Failed to update ticket",
@@ -118,7 +133,7 @@ export const deleteTicketController = async (req: Request, res: Response) => {
       message: "Ticket deleted successfully",
     });
   } catch (error) {
-    return res.status(400).json({
+    return res.status(httpStatus(error)).json({
       success: false,
       message:
         error instanceof Error ? error.message : "Failed to delete ticket",

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { utcDateTimeSchema } from "../utils/date-time.schema";
 
 export const eventIdSchema = z.object({
   eventId: z.string().min(1, "Event ID is required"),
@@ -14,8 +15,11 @@ export const createTicketSchema = z
     description: z.string().trim().max(1000).optional(),
     price: z.number().min(0, "Price cannot be negative"),
     quantity: z.number().int().positive("Quantity must be greater than zero"),
-    saleStartDate: z.coerce.date(),
-    saleEndDate: z.coerce.date(),
+    saleStartDate: utcDateTimeSchema.refine(
+      (date) => date.getTime() >= Date.now(),
+      "Ticket sales cannot start in the past",
+    ),
+    saleEndDate: utcDateTimeSchema,
   })
   .refine((data) => data.saleEndDate > data.saleStartDate, {
     message: "Sale end date must be after sale start date",
@@ -28,8 +32,13 @@ export const updateTicketSchema = z
     description: z.string().trim().max(1000).optional(),
     price: z.number().min(0).optional(),
     quantity: z.number().int().positive().optional(),
-    saleStartDate: z.coerce.date().optional(),
-    saleEndDate: z.coerce.date().optional(),
+    saleStartDate: utcDateTimeSchema
+      .refine(
+        (date) => date.getTime() >= Date.now(),
+        "Ticket sales cannot start in the past",
+      )
+      .optional(),
+    saleEndDate: utcDateTimeSchema.optional(),
   })
   .refine(
     (data) => {

@@ -6,17 +6,60 @@ import { authorize } from "../../middleware/authorization.middleware";
 import { Permission } from "../auth/auth.types";
 
 import {
+  createEventManagerController,
   createOrganizationAdminController,
   deleteOwnAccountController,
   deleteUserController,
   getUserController,
+  getEventManagerAssignmentsController,
+  getEventManagersController,
   getUsersController,
+  updateEventManagerAssignmentsController,
+  updateEventManagerController,
+  updateEventManagerStatusController,
   updateUserController,
   updateUserRoleController,
   updateUserStatusController,
 } from "./user.controller";
 
 const router = Router();
+
+router.get(
+  "/event-managers",
+  authenticate,
+  authorize(Permission.USER_VIEW),
+  getEventManagersController,
+);
+router.post(
+  "/event-managers",
+  authenticate,
+  authorize(Permission.USER_CREATE),
+  createEventManagerController,
+);
+router.get(
+  "/event-managers/:userId/events",
+  authenticate,
+  authorize(Permission.USER_VIEW),
+  getEventManagerAssignmentsController,
+);
+router.put(
+  "/event-managers/:userId/events",
+  authenticate,
+  authorize(Permission.USER_UPDATE),
+  updateEventManagerAssignmentsController,
+);
+router.patch(
+  "/event-managers/:userId/status",
+  authenticate,
+  authorize(Permission.EVENT_MANAGER_MANAGE),
+  updateEventManagerStatusController,
+);
+router.patch(
+  "/event-managers/:userId",
+  authenticate,
+  authorize(Permission.USER_UPDATE),
+  updateEventManagerController,
+);
 
 router.post(
   "/organization-admin",

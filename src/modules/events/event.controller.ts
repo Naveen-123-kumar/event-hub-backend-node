@@ -5,6 +5,7 @@ import { env } from "../../config/env";
 import { createPresignedPut } from "../../integrations/s3/presign";
 import { getEventRegistrations } from "../../bookings/booking.service";
 import { UserRole } from "../auth/auth.types";
+import { User } from "../auth/auth.model";
 import { actorOrganizationId, httpStatus } from "./event-access";
 import {
   createEvent,
@@ -41,7 +42,12 @@ export const createEventController = async (req: Request, res: Response) => {
     const organizationId = await actorOrganizationId(req.user, {
       organizationId: typeof req.body?.organizationId === "string" ? req.body.organizationId : undefined,
     });
-    const event = await createEvent(data, organizationId, req.user.id);
+    const event = await createEvent(
+      data,
+      organizationId,
+      req.user.id,
+      req.user.role === UserRole.EVENT_MANAGER,
+    );
     await recordAuditEvent({
       actor: req.user,
       action: "event.created",
@@ -77,6 +83,21 @@ export const getEventsController = async (req: Request, res: Response) => {
     const status = typeof req.query.status === "string" ? req.query.status : undefined;
     const isSuperAdmin = req.user?.role === UserRole.SUPER_ADMIN;
     const isOrgStaff = Boolean(req.user?.organizationId);
+    let assignedEventIds: string[] | undefined;
+    if (req.user?.role === UserRole.EVENT_MANAGER) {
+      if (!req.user.organizationId || !Types.ObjectId.isValid(req.user.organizationId)) {
+        return res.status(403).json({ success: false, message: "Event Manager organization access required" });
+      }
+      const manager = await User.findOne({
+        _id: new Types.ObjectId(req.user.id),
+        role: UserRole.EVENT_MANAGER,
+        organizationId: new Types.ObjectId(req.user.organizationId),
+      }).select("assignedEventIds");
+      if (!manager) {
+        return res.status(403).json({ success: false, message: "Event Manager organization access required" });
+      }
+      assignedEventIds = (manager.assignedEventIds ?? []).map((id) => id.toString());
+    }
 
     const result = await getEvents({
       page,
@@ -94,6 +115,7 @@ export const getEventsController = async (req: Request, res: Response) => {
         : isOrgStaff
           ? req.user?.organizationId
           : undefined,
+      assignedEventIds,
     });
 
     return res.status(200).json({
@@ -113,6 +135,9 @@ export const getEventsController = async (req: Request, res: Response) => {
 export const getEventController = async (req: Request, res: Response) => {
   try {
     const { eventId } = eventIdSchema.parse(req.params);
+    if (req.user?.role === UserRole.EVENT_MANAGER) {
+      await actorOrganizationId(req.user, { eventId });
+    }
     const staffOrg = req.user?.organizationId;
     const event = await getEventById(eventId, staffOrg);
     const isCatalogueViewer =
@@ -308,7 +333,11 @@ export const eventRegistrationsController = async (req: Request, res: Response) 
     if (req.user.role !== UserRole.SUPER_ADMIN && !scoped) {
       return res.status(403).json({ success: false, message: "Organization access required" });
     }
-    const data = await getEventRegistrations(eventId, scoped);
+    const eventOrganizationId = await actorOrganizationId(req.user, { eventId });
+    const data = await getEventRegistrations(
+      eventId,
+      req.user.role === UserRole.SUPER_ADMIN ? undefined : eventOrganizationId || scoped,
+    );
     return res.status(200).json({ success: true, data });
   } catch (error) {
     return res.status(httpStatus(error)).json({

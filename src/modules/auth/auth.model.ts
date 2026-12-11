@@ -3,6 +3,8 @@ import { AccountStatus, UserRole } from "./auth.types";
 
 export interface IUser extends Document {
   email: string;
+  name?: string;
+  phone?: string;
   password: string;
   isEmailVerified: boolean;
   accountStatus: AccountStatus;
@@ -12,6 +14,7 @@ export interface IUser extends Document {
   providerId?: string;
   role: UserRole;
   organizationId?: Types.ObjectId | null;
+  assignedEventIds?: Types.ObjectId[];
   createdAt: Date;
   updatedAt: Date;
 }
@@ -99,6 +102,16 @@ const userSchema = new Schema<IUser>(
       lowercase: true,
       trim: true,
     },
+    name: {
+      type: String,
+      trim: true,
+      maxlength: 100,
+    },
+    phone: {
+      type: String,
+      trim: true,
+      maxlength: 30,
+    },
 
     password: {
       type: String,
@@ -147,6 +160,10 @@ const userSchema = new Schema<IUser>(
       ref: "Organization",
       default: null,
     },
+    assignedEventIds: [{
+      type: Schema.Types.ObjectId,
+      ref: "Event",
+    }],
 
     providerId: {
       type: String,
