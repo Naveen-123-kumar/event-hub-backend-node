@@ -8,6 +8,7 @@ export enum EventStatus {
 export interface CreateEventInput {
   title: string;
   description?: string;
+  category?: string;
   venue: string;
   city: string;
   startDate: Date;
@@ -19,6 +20,7 @@ export interface CreateEventInput {
 export interface UpdateEventInput {
   title?: string;
   description?: string;
+  category?: string;
   venue?: string;
   city?: string;
   startDate?: Date;

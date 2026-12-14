@@ -111,6 +111,8 @@ export const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     Permission.BOOKING_CANCEL_OWN,
     Permission.PAYMENT_CREATE,
     Permission.PAYMENT_VIEW_OWN,
+    Permission.SUPPORT_CREATE,
+    Permission.SUPPORT_VIEW,
   ],
 
   [UserRole.SUPPORT_AGENT]: [

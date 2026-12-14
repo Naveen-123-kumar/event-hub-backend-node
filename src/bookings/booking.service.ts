@@ -1,5 +1,6 @@
 import { Types } from "mongoose";
 import { User } from "../modules/auth/auth.model";
+import { UserRole } from "../modules/auth/auth.types";
 import { searchRegex } from "../utils/search";
 
 import { Event } from "../modules/events/event.model";
@@ -16,11 +17,28 @@ import {
   PaymentStatus,
   CreateBookingInput,
 } from "./booking.types";
+import { notifyUser } from "../notifications/notification.service";
+import { createSupportTicket } from "../support/support.service";
+import {
+  applyCouponDiscount,
+  validateCoupon,
+} from "../customer/customer.service";
+
+const bookingIdempotency = new Map<string, { bookingId: string; expiresAt: number }>();
 
 export const createBooking = async (
   userId: string,
   input: CreateBookingInput,
+  options: { idempotencyKey?: string } = {},
 ) => {
+  if (options.idempotencyKey) {
+    const cacheKey = `${userId}:${options.idempotencyKey}`;
+    const cached = bookingIdempotency.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      const existing = await Booking.findById(cached.bookingId).lean();
+      if (existing) return existing;
+    }
+  }
   if (!Types.ObjectId.isValid(userId)) {
     throw new Error("Invalid user ID");
   }
@@ -92,7 +110,7 @@ export const createBooking = async (
       totalPrice: number;
     }[] = [];
 
-    let totalAmount = 0;
+    let subtotalAmount = 0;
 
     for (const item of items) {
       const ticketId = new Types.ObjectId(item.ticketId);
@@ -140,7 +158,23 @@ export const createBooking = async (
         totalPrice: itemTotal,
       });
 
-      totalAmount += itemTotal;
+      subtotalAmount += itemTotal;
+    }
+
+    let discountAmount = 0;
+    let couponCode: string | undefined;
+    let totalAmount = subtotalAmount;
+
+    if (input.couponCode?.trim()) {
+      const coupon = await validateCoupon(input.couponCode, {
+        userId,
+        organizationId: event.organizationId.toString(),
+        totalAmount: subtotalAmount,
+      });
+      const pricing = applyCouponDiscount(subtotalAmount, coupon);
+      discountAmount = pricing.discount;
+      totalAmount = pricing.finalAmount;
+      couponCode = coupon.code;
     }
 
     const bookingNumber = `BK-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
@@ -157,6 +191,9 @@ export const createBooking = async (
           organizationId: event.organizationId,
           eventId: event._id,
           items: bookingItems,
+          subtotalAmount,
+          discountAmount,
+          couponCode,
           totalAmount,
           status: BookingStatus.RESERVED,
           paymentStatus: PaymentStatus.PENDING,
@@ -169,6 +206,19 @@ export const createBooking = async (
     );
 
     await session.commitTransaction();
+
+    if (options.idempotencyKey) {
+      bookingIdempotency.set(`${userId}:${options.idempotencyKey}`, {
+        bookingId: booking._id.toString(),
+        expiresAt: Date.now() + 15 * 60_000,
+      });
+    }
+
+    void notifyUser(userId, {
+      title: "Booking hold created",
+      body: `${booking.bookingNumber} is reserved. Complete payment before it expires.`,
+      type: "booking",
+    });
 
     return booking;
   } catch (error) {
@@ -212,6 +262,11 @@ export const expireStaleBookings = async () => {
       booking.status = BookingStatus.EXPIRED;
       await booking.save({ session });
       await session.commitTransaction();
+      void notifyUser(booking.userId.toString(), {
+        title: "Booking hold expired",
+        body: `${booking.bookingNumber} expired before payment. Inventory was released.`,
+        type: "booking",
+      });
       expired += 1;
     } catch (error) {
       await session.abortTransaction();
@@ -501,6 +556,12 @@ export const cancelBooking = async (bookingId: string, userId: string) => {
 
     await session.commitTransaction();
 
+    void notifyUser(userId, {
+      title: "Booking cancelled",
+      body: `${booking.bookingNumber} was cancelled and inventory was released.`,
+      type: "booking",
+    });
+
     return booking;
   } catch (error) {
     await session.abortTransaction();
@@ -508,4 +569,46 @@ export const cancelBooking = async (bookingId: string, userId: string) => {
   } finally {
     await session.endSession();
   }
+};
+
+export const requestBookingRefund = async (
+  bookingId: string,
+  userId: string,
+  reason: string,
+) => {
+  if (!Types.ObjectId.isValid(bookingId)) throw new Error("Invalid booking ID");
+  if (!Types.ObjectId.isValid(userId)) throw new Error("Invalid user ID");
+
+  const booking = await Booking.findOne({
+    _id: new Types.ObjectId(bookingId),
+    userId: new Types.ObjectId(userId),
+  });
+  if (!booking) throw new Error("Booking not found");
+  if (
+    booking.status !== BookingStatus.CONFIRMED ||
+    booking.paymentStatus !== PaymentStatus.SUCCESS
+  ) {
+    throw new Error("Only confirmed paid bookings can request a refund");
+  }
+
+  const ticket = await createSupportTicket(
+    {
+      subject: `Refund request · ${booking.bookingNumber}`,
+      description: reason,
+      bookingId: booking._id.toString(),
+    },
+    {
+      id: userId,
+      role: UserRole.CUSTOMER,
+      organizationId: booking.organizationId?.toString(),
+    },
+  );
+
+  void notifyUser(userId, {
+    title: "Refund request received",
+    body: `We opened support ticket for ${booking.bookingNumber}. Our team will review your refund request.`,
+    type: "payment",
+  });
+
+  return { booking, ticket };
 };

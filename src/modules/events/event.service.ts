@@ -5,6 +5,7 @@ import { Event } from "./event.model";
 import { CreateEventInput, EventStatus, UpdateEventInput } from "./event.types";
 import { User } from "../auth/auth.model";
 import { UserRole } from "../auth/auth.types";
+import { Organization } from "../organizations/organization.model";
 import { Ticket } from "../../tickets/ticket.model";
 
 export const createEvent = async (
@@ -53,7 +54,12 @@ export interface ListEventsQuery {
   publishedOnly?: boolean;
   q?: string;
   city?: string;
+  category?: string;
   status?: string;
+  minPrice?: number;
+  maxPrice?: number;
+  startFrom?: string;
+  startTo?: string;
   assignedEventIds?: string[];
   page?: number;
   limit?: number;
@@ -96,41 +102,112 @@ export const getEvents = async (query: ListEventsQuery = {}) => {
   if (query.city) {
     filter.city = searchRegex(query.city);
   }
+  if (query.category?.trim()) {
+    filter.category = searchRegex(query.category);
+  }
+  if (query.startFrom) {
+    const from = new Date(query.startFrom);
+    if (!Number.isNaN(from.getTime())) {
+      filter.startDate = { ...(filter.startDate as object ?? {}), $gte: from };
+    }
+  }
+  if (query.startTo) {
+    const to = new Date(query.startTo);
+    if (!Number.isNaN(to.getTime())) {
+      filter.startDate = { ...(filter.startDate as object ?? {}), $lte: to };
+    }
+  }
   if (query.q?.trim()) {
     const term = searchRegex(query.q);
-    filter.$or = [{ title: term }, { venue: term }, { city: term }];
+    const orgIds = await Organization.find({ name: term }).distinct("_id");
+    filter.$or = [
+      { title: term },
+      { venue: term },
+      { city: term },
+      { category: term },
+      ...(orgIds.length ? [{ organizationId: { $in: orgIds } }] : []),
+    ];
   }
 
   const sort = parseSort(query.sort, query.order);
-  const total = await Event.countDocuments(filter);
   const skip = (page - 1) * limit;
+  const needsPricePipeline =
+    sort.field === "price" ||
+    query.minPrice !== undefined ||
+    query.maxPrice !== undefined;
 
-  const data =
-    sort.field === "price"
-      ? await Event.aggregate([
-          { $match: filter },
-          {
-            $lookup: {
-              from: "tickets",
-              localField: "_id",
-              foreignField: "eventId",
-              as: "ticketPrices",
-            },
-          },
-          { $addFields: { minPrice: { $min: "$ticketPrices.price" } } },
-          { $project: { ticketPrices: 0 } },
-          { $sort: { minPrice: sort.dir, startDate: 1 } },
-          { $skip: skip },
-          { $limit: limit },
-        ])
-      : await Event.find(filter)
-          .sort({ [sort.field]: sort.dir })
-          .skip(skip)
-          .limit(limit)
-          .lean();
+  if (needsPricePipeline) {
+    const pipeline: import("mongoose").PipelineStage[] = [
+      { $match: filter },
+      {
+        $lookup: {
+          from: "tickets",
+          localField: "_id",
+          foreignField: "eventId",
+          as: "ticketPrices",
+        },
+      },
+      { $addFields: { minPrice: { $min: "$ticketPrices.price" } } },
+    ];
+    const priceMatch: Record<string, number> = {};
+    if (query.minPrice !== undefined) priceMatch.$gte = query.minPrice;
+    if (query.maxPrice !== undefined) priceMatch.$lte = query.maxPrice;
+    if (Object.keys(priceMatch).length) {
+      pipeline.push({ $match: { minPrice: priceMatch } });
+    }
+    const counted = await Event.aggregate([...pipeline, { $count: "total" }]);
+    const total = counted[0]?.total ?? 0;
+    const data = await Event.aggregate([
+      ...pipeline,
+      { $project: { ticketPrices: 0 } },
+      {
+        $lookup: {
+          from: "organizations",
+          localField: "organizationId",
+          foreignField: "_id",
+          as: "organization",
+        },
+      },
+      { $addFields: { organizationName: { $arrayElemAt: ["$organization.name", 0] } } },
+      { $project: { organization: 0 } },
+      {
+        $sort: (sort.field === "price"
+          ? { minPrice: sort.dir, startDate: 1 }
+          : { [sort.field]: sort.dir }) as Record<string, 1 | -1>,
+      },
+      { $skip: skip },
+      { $limit: limit },
+    ]);
+    return {
+      data,
+      pagination: {
+        page,
+        limit,
+        total,
+        pages: Math.max(1, Math.ceil(total / limit) || 1),
+      },
+    };
+  }
+
+  const total = await Event.countDocuments(filter);
+  const data = await Event.find(filter)
+    .populate("organizationId", "name slug")
+    .sort({ [sort.field]: sort.dir })
+    .skip(skip)
+    .limit(limit)
+    .lean();
 
   return {
-    data,
+    data: data.map((event) => {
+      const org = event.organizationId as unknown as { _id?: Types.ObjectId; name?: string } | Types.ObjectId;
+      const organizationName =
+        org && typeof org === "object" && "name" in org ? org.name : undefined;
+      const organizationId =
+        org && typeof org === "object" && "_id" in org
+          ? String(org._id)
+          : String(event.organizationId);
+      return { ...event, organizationId, organizationName };
+    }),
     pagination: {
       page,
       limit,
@@ -156,13 +233,38 @@ export const getEventById = async (
     filter.organizationId = organizationId;
   }
 
-  const event = await Event.findOne(filter).lean();
+  const event = await Event.findOne(filter)
+    .populate("organizationId", "name slug email")
+    .lean();
 
   if (!event) {
     throw new Error("Event not found");
   }
 
-  return event;
+  const org = event.organizationId as unknown as
+    | { _id?: Types.ObjectId; name?: string; slug?: string; email?: string }
+    | Types.ObjectId;
+  const organizationName =
+    org && typeof org === "object" && "name" in org ? org.name : undefined;
+  const resolvedOrganizationId =
+    org && typeof org === "object" && "_id" in org
+      ? String(org._id)
+      : String(event.organizationId);
+
+  return {
+    ...event,
+    organizationId: resolvedOrganizationId,
+    organizationName,
+    organization:
+      org && typeof org === "object" && "name" in org
+        ? {
+            _id: resolvedOrganizationId,
+            name: org.name,
+            slug: org.slug,
+            email: org.email,
+          }
+        : undefined,
+  };
 };
 
 export const updateEvent = async (

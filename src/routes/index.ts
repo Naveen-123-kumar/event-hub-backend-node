@@ -12,6 +12,7 @@ import auditRoutes from "../audit/audit.routes";
 import platformRoutes from "../modules/platform/platform.routes";
 import roleRoutes from "../modules/auth/role.routes";
 import notificationRoutes from "../notifications/notification.routes";
+import customerRoutes from "../customer/customer.routes";
 
 const router = Router();
 
@@ -35,5 +36,6 @@ router.use("/audit", auditRoutes);
 router.use("/settings", platformRoutes);
 router.use("/roles", roleRoutes);
 router.use("/notifications", notificationRoutes);
+router.use("/customer", customerRoutes);
 
 export default router;

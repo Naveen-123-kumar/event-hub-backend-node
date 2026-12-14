@@ -52,6 +52,11 @@ export interface IBooking {
     totalPrice: number;
   }[];
 
+  /** Pre-discount ticket total. */
+  subtotalAmount?: number;
+  discountAmount?: number;
+  couponCode?: string;
+  /** Payable amount after discount (source of truth for payments). */
   totalAmount: number;
 
   status: BookingStatus;
@@ -113,6 +118,25 @@ const bookingSchema = new Schema<IBooking>(
         validator: (items: unknown[]) => items.length > 0,
         message: "Booking must contain at least one ticket",
       },
+    },
+
+    subtotalAmount: {
+      type: Number,
+      min: 0,
+    },
+
+    discountAmount: {
+      type: Number,
+      min: 0,
+      default: 0,
+    },
+
+    couponCode: {
+      type: String,
+      uppercase: true,
+      trim: true,
+      maxlength: 40,
+      index: true,
     },
 
     totalAmount: {

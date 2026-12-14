@@ -569,3 +569,57 @@ export const completeSocialLogin = async (input: {
   const session = await issueSession(user);
   return { ...session, email: user.email };
 };
+
+export const updateOwnProfile = async (
+  userId: string,
+  data: { name?: string; phone?: string | null },
+) => {
+  const user = await User.findById(userId);
+  if (!user) throw new Error("User not found");
+  if (data.name !== undefined) user.name = data.name.trim();
+  if (data.phone !== undefined) {
+    user.phone = data.phone?.trim() ? data.phone.trim() : undefined;
+  }
+  await user.save();
+  return {
+    id: user._id.toString(),
+    email: user.email,
+    name: user.name,
+    phone: user.phone,
+    role: user.role,
+    organizationId: user.organizationId?.toString(),
+    isEmailVerified: user.isEmailVerified,
+  };
+};
+
+export const changeOwnPassword = async (
+  userId: string,
+  data: { currentPassword: string; newPassword: string },
+) => {
+  const user = await User.findById(userId);
+  if (!user) throw new Error("User not found");
+  if (user.authProvider !== "local") {
+    throw new Error("Password change is only available for email accounts");
+  }
+  const valid = await bcrypt.compare(data.currentPassword, user.password);
+  if (!valid) throw new Error("Current password is incorrect");
+  user.password = await bcrypt.hash(data.newPassword, 12);
+  await user.save();
+  return { success: true };
+};
+
+export const getOwnProfile = async (userId: string) => {
+  const user = await User.findById(userId).select("-password -providerId");
+  if (!user) throw new Error("User not found");
+  return {
+    id: user._id.toString(),
+    email: user.email,
+    name: user.name,
+    phone: user.phone,
+    role: user.role,
+    organizationId: user.organizationId?.toString(),
+    isEmailVerified: user.isEmailVerified,
+    accountStatus: user.accountStatus,
+    createdAt: user.createdAt,
+  };
+};

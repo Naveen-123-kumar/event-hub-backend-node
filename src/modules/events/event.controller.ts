@@ -82,9 +82,14 @@ export const getEventsController = async (req: Request, res: Response) => {
       return res.status(400).json({ success: false, message: "Search term cannot exceed 120 characters" });
     }
     const city = typeof req.query.city === "string" ? req.query.city : undefined;
+    const category = typeof req.query.category === "string" ? req.query.category : undefined;
     const sort = typeof req.query.sort === "string" ? req.query.sort : undefined;
     const order = typeof req.query.order === "string" ? req.query.order : undefined;
     const status = typeof req.query.status === "string" ? req.query.status : undefined;
+    const startFrom = typeof req.query.startFrom === "string" ? req.query.startFrom : undefined;
+    const startTo = typeof req.query.startTo === "string" ? req.query.startTo : undefined;
+    const minPrice = req.query.minPrice !== undefined ? Number(req.query.minPrice) : undefined;
+    const maxPrice = req.query.maxPrice !== undefined ? Number(req.query.maxPrice) : undefined;
     const isSuperAdmin = req.user?.role === UserRole.SUPER_ADMIN;
     const isOrgStaff = Boolean(req.user?.organizationId);
     let assignedEventIds: string[] | undefined;
@@ -108,8 +113,13 @@ export const getEventsController = async (req: Request, res: Response) => {
       limit,
       q,
       city,
+      category,
       sort,
       order,
+      startFrom,
+      startTo,
+      minPrice: Number.isFinite(minPrice) ? minPrice : undefined,
+      maxPrice: Number.isFinite(maxPrice) ? maxPrice : undefined,
       status: isOrgStaff || isSuperAdmin ? status : undefined,
       publishedOnly: !isOrgStaff && !isSuperAdmin,
       organizationId: isSuperAdmin

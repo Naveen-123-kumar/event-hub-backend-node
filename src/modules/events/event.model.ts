@@ -4,6 +4,7 @@ import { EventStatus } from "./event.types";
 export interface IEvent {
   title: string;
   description?: string;
+  category?: string;
 
   organizationId: Types.ObjectId;
   createdBy: Types.ObjectId;
@@ -39,6 +40,13 @@ const eventSchema = new Schema<IEvent>(
       type: String,
       trim: true,
       maxlength: 5000,
+    },
+
+    category: {
+      type: String,
+      trim: true,
+      maxlength: 80,
+      index: true,
     },
 
     organizationId: {
@@ -121,5 +129,6 @@ eventSchema.index({
 eventSchema.index({ title: 1 });
 eventSchema.index({ city: 1 });
 eventSchema.index({ venue: 1 });
+eventSchema.index({ category: 1, startDate: 1 });
 
 export const Event = model<IEvent>("Event", eventSchema);

@@ -21,6 +21,8 @@ import {
   linkedinCallbackController,
   getSessionController,
   exchangeOAuthCodeController,
+  updateProfileController,
+  changePasswordController,
 } from "./auth.controller";
 
 const router = Router();
@@ -38,6 +40,8 @@ router.post("/refresh-token", refreshAccessToken);
 router.post("/refresh", refreshAccessToken);
 router.post("/logout", authenticate, logout);
 router.get("/session", authenticate, getSessionController);
+router.patch("/profile", authenticate, updateProfileController);
+router.post("/change-password", authenticate, changePasswordController);
 router.post("/oauth/exchange", exchangeOAuthCodeController);
 router.post("/forgot-password", forgotPasswordController);
 router.post("/reset-password", resetPasswordController);

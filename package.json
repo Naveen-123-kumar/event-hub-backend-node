@@ -12,7 +12,9 @@
     "test:integration": "tsx src/tests/run.ts integration",
     "test:api": "tsx src/tests/run.ts api",
     "test:load": "tsx src/tests/run.ts load",
-    "seed:super-admin": "tsx src/scripts/create-super-admin.ts"
+    "seed:super-admin": "tsx src/scripts/create-super-admin.ts",
+    "seed:promo": "tsx src/scripts/seed-promo-codes.ts",
+    "mongo:migrate-replica": "tsx src/scripts/migrate-to-replica.ts"
   },
   "keywords": [],
   "author": "",

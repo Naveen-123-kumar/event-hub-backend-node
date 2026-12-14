@@ -4,6 +4,23 @@ import { AccountStatus } from "../modules/auth/auth.types";
 import { Notification } from "./notification.model";
 import { searchRegex } from "../utils/search";
 
+export async function notifyUser(
+  userId: string,
+  input: {
+    title: string;
+    body: string;
+    type?: "booking" | "payment" | "system" | "event";
+  },
+) {
+  if (!Types.ObjectId.isValid(userId)) return null;
+  return Notification.create({
+    userId: new Types.ObjectId(userId),
+    title: input.title,
+    body: input.body,
+    type: input.type ?? "system",
+  });
+}
+
 export async function listNotifications(userId: string, page = 1, limit = 20, q?: string) {
   const filter = { userId: new Types.ObjectId(userId) };
   if (q?.trim()) {

@@ -6,12 +6,20 @@ import {
   listPlatformPaymentsController,
   listPaymentRefundsController,
   refundPaymentController,
+  listMyPaymentsController,
 } from "./payment.controller";
 import { authenticate } from "../middleware/auth.middleware";
 import { authorize } from "../middleware/authorization.middleware";
 import { Permission } from "../modules/auth/auth.types";
 
 const router = Router();
+
+router.get(
+  "/me",
+  authenticate,
+  authorize(Permission.PAYMENT_VIEW_OWN),
+  listMyPaymentsController,
+);
 
 router.get(
   "/",

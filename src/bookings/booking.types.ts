@@ -39,4 +39,7 @@ export interface CreateBookingInput {
     ticketId: string;
     quantity: number;
   }[];
+
+  /** Optional promo code; discount is always calculated server-side. */
+  couponCode?: string;
 }

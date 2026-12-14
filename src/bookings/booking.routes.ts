@@ -10,6 +10,7 @@ import {
   getMyBookingsController,
   listBookingsController,
   cancelBookingController,
+  requestBookingRefundController,
 } from "./booking.controller";
 
 const router = Router();
@@ -54,6 +55,13 @@ router.post(
   authenticate,
   authorize(Permission.BOOKING_CANCEL_OWN),
   cancelBookingController,
+);
+
+router.post(
+  "/:bookingId/refund-request",
+  authenticate,
+  authorize(Permission.BOOKING_VIEW_OWN),
+  requestBookingRefundController,
 );
 
 export default router;

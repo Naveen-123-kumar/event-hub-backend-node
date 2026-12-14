@@ -21,6 +21,9 @@ import { getPlatformSettings } from "../modules/platform/platform.service";
 import { recordAuditEvent } from "../audit/audit.service";
 import { Types } from "mongoose";
 import razorpay from "../integrations/razorpay/razorpay.client";
+import { notifyUser } from "../notifications/notification.service";
+import { redeemCouponForBooking } from "../customer/customer.service";
+import { Op } from "sequelize";
 
 const paymentListSchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
@@ -168,6 +171,41 @@ export const refundPaymentController = async (req: Request, res: Response) => {
   }
 };
 
+export const listMyPaymentsController = async (req: Request, res: Response) => {
+  try {
+    if (!req.user) return res.status(401).json({ success: false, message: "Authentication required" });
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const limit = Math.min(50, Math.max(1, Number(req.query.limit) || 20));
+    const bookings = await Booking.find({ userId: req.user.id }).select("_id bookingNumber").lean();
+    const bookingIds = bookings.map((row) => row._id.toString());
+    const bookingNumbers = new Map(bookings.map((row) => [row._id.toString(), row.bookingNumber]));
+    const { rows, count } = await Payment.findAndCountAll({
+      where: { bookingId: { [Op.in]: bookingIds } },
+      order: [["createdAt", "DESC"]],
+      offset: (page - 1) * limit,
+      limit,
+    });
+    return res.status(200).json({
+      success: true,
+      data: rows.map((row) => ({
+        ...row.toJSON(),
+        bookingNumber: bookingNumbers.get(row.bookingId),
+      })),
+      pagination: {
+        page,
+        limit,
+        total: count,
+        pages: Math.max(1, Math.ceil(count / limit)),
+      },
+    });
+  } catch (error) {
+    return res.status(400).json({
+      success: false,
+      message: error instanceof Error ? error.message : "Could not load payments",
+    });
+  }
+};
+
 export const createPayment = async (req: Request, res: Response): Promise<void> => {
   try {
     const bookingId = String(req.body?.bookingId ?? "");
@@ -282,6 +320,14 @@ export const verifyPayment = async (req: Request, res: Response): Promise<void> 
       booking.paymentStatus = BookingPaymentStatus.SUCCESS;
       booking.paymentTransactionId = payment?.id ?? paymentId;
       await booking.save();
+      if (booking.couponCode) {
+        await redeemCouponForBooking(booking);
+      }
+      void notifyUser(booking.userId.toString(), {
+        title: "Payment successful",
+        body: `${booking.bookingNumber} is confirmed. Your tickets are ready.`,
+        type: "payment",
+      });
     }
 
     res.status(200).json({
@@ -344,10 +390,44 @@ export const handlePaymentWebhook = async (req: Request, res: Response): Promise
         payment.paidAt = new Date();
         await payment.save();
         await recordCommission(payment);
-        await Booking.findByIdAndUpdate(payment.bookingId, {
-          status: BookingStatus.CONFIRMED,
-          paymentStatus: BookingPaymentStatus.SUCCESS,
-        });
+        const booking = await Booking.findByIdAndUpdate(
+          payment.bookingId,
+          {
+            status: BookingStatus.CONFIRMED,
+            paymentStatus: BookingPaymentStatus.SUCCESS,
+          },
+          { new: true },
+        );
+        if (booking) {
+          if (booking.couponCode) {
+            await redeemCouponForBooking(booking).catch((error: unknown) => {
+              console.error("Coupon redemption failed after webhook", error);
+            });
+          }
+          void notifyUser(booking.userId.toString(), {
+            title: "Payment successful",
+            body: `${booking.bookingNumber} is confirmed. Your tickets are ready.`,
+            type: "payment",
+          });
+        }
+      }
+    }
+    if (eventType === "payment.failed") {
+      const failedOrderId = req.body?.payload?.payment?.entity?.order_id as string | undefined;
+      if (failedOrderId) {
+        const failedPayment = await Payment.findOne({ where: { razorpayOrderId: failedOrderId } });
+        if (failedPayment) {
+          failedPayment.status = PaymentStatus.FAILED;
+          await failedPayment.save();
+          const booking = await Booking.findById(failedPayment.bookingId);
+          if (booking) {
+            void notifyUser(booking.userId.toString(), {
+              title: "Payment failed",
+              body: `Payment for ${booking.bookingNumber} did not go through. You can try again before the hold expires.`,
+              type: "payment",
+            });
+          }
+        }
       }
     }
     if (eventType === "refund.processed" || eventType === "refund.failed") {
@@ -358,6 +438,20 @@ export const handlePaymentWebhook = async (req: Request, res: Response): Promise
           refund.status = eventType === "refund.processed" ? "processed" : "failed";
           await refund.save();
           await refreshPaymentRefundStatus(refund.paymentId);
+          const payment = await Payment.findByPk(refund.paymentId);
+          if (payment) {
+            const booking = await Booking.findById(payment.bookingId);
+            if (booking) {
+              void notifyUser(booking.userId.toString(), {
+                title: eventType === "refund.processed" ? "Refund processed" : "Refund failed",
+                body:
+                  eventType === "refund.processed"
+                    ? `A refund for ${booking.bookingNumber} was processed.`
+                    : `A refund for ${booking.bookingNumber} could not be completed. Contact support.`,
+                type: "payment",
+              });
+            }
+          }
         }
       }
     }

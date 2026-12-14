@@ -1,5 +1,32 @@
 Backend API for EventHub, a multi-tenant Event & Subscription Management Platform.
 
+## MongoDB (required for ticket holds)
+
+Ticket holds use multi-document transactions, which need a replica set (not standalone mongod).
+
+Local (Windows, no Docker):
+```powershell
+powershell -ExecutionPolicy Bypass -File ..\scripts\start-mongo-replica.ps1
+```
+Then set `MONGO_URI=mongodb://127.0.0.1:27018/eventhub?replicaSet=rs0` and optionally migrate data:
+```bash
+npm run mongo:migrate-replica
+```
+
+Docker Compose (repo root):
+```bash
+docker compose up -d
+```
+`MONGO_URI=mongodb://127.0.0.1:27017/eventhub?replicaSet=rs0`
+
+## Test promo code
+
+```bash
+npm run seed:promo
+```
+Use `EH_TEST10` at checkout (10% off, min ₹100, max discount ₹500, dev/staging only).
+
+
 EventHub allows organizations to create and manage events, sell tickets and subscriptions, manage customers, process payments, send notifications, and monitor transactions.
 
 POST /api/events

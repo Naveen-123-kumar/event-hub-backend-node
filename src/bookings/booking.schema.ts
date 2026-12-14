@@ -12,6 +12,8 @@ export const createBookingSchema = z.object({
       }),
     )
     .min(1, "At least one ticket is required"),
+
+  couponCode: z.string().trim().min(2).max(40).optional(),
 });
 
 export const bookingIdSchema = z.object({

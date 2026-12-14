@@ -14,6 +14,8 @@ const eventFields = {
     .max(5000, "Description cannot exceed 5000 characters")
     .optional(),
 
+  category: z.string().trim().min(2).max(80).optional(),
+
   venue: z.string().trim().min(2, "Venue is required").max(300),
 
   city: z.string().trim().min(2, "City is required").max(100),

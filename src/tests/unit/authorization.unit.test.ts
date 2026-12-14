@@ -35,6 +35,22 @@ describe("authorize", () => {
     assert.equal(res.statusCode, 200);
   });
 
+  it("lets a customer create and view support tickets", () => {
+    for (const permission of [Permission.SUPPORT_CREATE, Permission.SUPPORT_VIEW]) {
+      const res = mockResponse();
+      let called = false;
+      authorize(permission)(
+        { user: { id: "u1", email: "a@b.co", role: UserRole.CUSTOMER } } as Request,
+        res as unknown as Response,
+        () => {
+          called = true;
+        },
+      );
+      assert.equal(called, true, `Customer should have ${permission}`);
+      assert.equal(res.statusCode, 200);
+    }
+  });
+
   it("blocks a customer from publishing events", () => {
     let called = false;
     const req = {

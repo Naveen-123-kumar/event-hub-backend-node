@@ -9,6 +9,8 @@ import {
   loginOtpRequestSchema,
   loginOtpVerifySchema,
   verifyEmailSchema,
+  updateProfileSchema,
+  changePasswordSchema,
 } from "./auth.validation";
 
 import {
@@ -23,6 +25,9 @@ import {
   verifyEmail,
   verifyEmailByToken,
   completeSocialLogin,
+  updateOwnProfile,
+  changeOwnPassword,
+  getOwnProfile,
 } from "./auth.service";
 
 import {
@@ -231,15 +236,57 @@ export const getSessionController = async (
     return;
   }
 
-  res.status(200).json({
-    success: true,
-    data: {
-      id: req.user.id,
-      email: req.user.email,
-      role: req.user.role,
-      organizationId: req.user.organizationId,
-    },
-  });
+  try {
+    const profile = await getOwnProfile(req.user.id);
+    res.status(200).json({
+      success: true,
+      data: profile,
+    });
+  } catch {
+    res.status(200).json({
+      success: true,
+      data: {
+        id: req.user.id,
+        email: req.user.email,
+        role: req.user.role,
+        organizationId: req.user.organizationId,
+      },
+    });
+  }
+};
+
+export const updateProfileController = async (req: Request, res: Response): Promise<void> => {
+  try {
+    if (!req.user) {
+      res.status(401).json({ success: false, message: "Authentication required" });
+      return;
+    }
+    const data = updateProfileSchema.parse(req.body);
+    const profile = await updateOwnProfile(req.user.id, data);
+    res.status(200).json({ success: true, data: profile });
+  } catch (error) {
+    res.status(400).json({
+      success: false,
+      message: error instanceof Error ? error.message : "Could not update profile",
+    });
+  }
+};
+
+export const changePasswordController = async (req: Request, res: Response): Promise<void> => {
+  try {
+    if (!req.user) {
+      res.status(401).json({ success: false, message: "Authentication required" });
+      return;
+    }
+    const data = changePasswordSchema.parse(req.body);
+    await changeOwnPassword(req.user.id, data);
+    res.status(200).json({ success: true, message: "Password updated" });
+  } catch (error) {
+    res.status(400).json({
+      success: false,
+      message: error instanceof Error ? error.message : "Could not change password",
+    });
+  }
 };
 
 export const exchangeOAuthCodeController = async (
