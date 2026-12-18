@@ -139,6 +139,8 @@ export async function updateSupportTicket(
 ) {
   if (!Types.ObjectId.isValid(ticketId)) throw new Error("Invalid ticket ID");
   const filter = { _id: new Types.ObjectId(ticketId), ...actorTicketFilter(actor) };
+  const existingTicket = await SupportTicket.findOne(filter).select("organizationId");
+  if (!existingTicket) throw new Error("Support ticket not found");
   const changes: Record<string, unknown> = {};
   if (input.status) changes.status = input.status;
   if (input.priority) changes.priority = input.priority;
@@ -151,12 +153,11 @@ export async function updateSupportTicket(
       changes.assignedTo = undefined;
     } else {
       if (!Types.ObjectId.isValid(input.assignedTo)) throw new Error("Invalid assignee ID");
+      if (!existingTicket.organizationId) throw new Error("Ticket must belong to an organization before assignment");
       const assignee = await User.findOne({
         _id: new Types.ObjectId(input.assignedTo),
         role: UserRole.SUPPORT_AGENT,
-        ...(actor.role === UserRole.SUPER_ADMIN || !actor.organizationId
-          ? {}
-          : { organizationId: new Types.ObjectId(actor.organizationId) }),
+        organizationId: existingTicket.organizationId,
       }).select("_id");
       if (!assignee) throw new Error("Assignee must be a support agent in the same organization");
       changes.assignedTo = assignee._id;

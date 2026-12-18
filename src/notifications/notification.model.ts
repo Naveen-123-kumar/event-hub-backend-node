@@ -21,4 +21,5 @@ const notificationSchema = new Schema<INotification>(
 );
 
 notificationSchema.index({ userId: 1, createdAt: -1 });
+notificationSchema.index({ userId: 1, readAt: 1 });
 export const Notification = model<INotification>("Notification", notificationSchema);

@@ -6,11 +6,15 @@ import {
   broadcastNotificationController,
   deleteNotificationController,
   listNotificationsController,
+  markAllReadController,
   markNotificationReadController,
+  unreadCountController,
 } from "./notification.controller";
 
 const router = Router();
 router.get("/", authenticate, listNotificationsController);
+router.get("/unread-count", authenticate, unreadCountController);
+router.patch("/read-all", authenticate, markAllReadController);
 router.patch("/:notificationId/read", authenticate, markNotificationReadController);
 router.delete("/:notificationId", authenticate, deleteNotificationController);
 router.post(

@@ -51,5 +51,15 @@ POST /api/payments/create
 POST /api/payments/verify
 POST /api/payments/webhook
 
+Notifications (authentication required):
+
+GET /api/notifications
+GET /api/notifications/unread-count
+PATCH /api/notifications/:notificationId/read
+PATCH /api/notifications/read-all
+DELETE /api/notifications/:notificationId
+
+The unread count and read operations apply only to the authenticated user.
+
 On startup, the backend verifies MySQL and creates either payment table if it
 is missing. Existing tables are not altered automatically.

@@ -50,6 +50,21 @@ export async function markNotificationRead(notificationId: string, userId: strin
   return notification;
 }
 
+export async function countUnreadNotifications(userId: string) {
+  return Notification.countDocuments({
+    userId: new Types.ObjectId(userId),
+    readAt: null,
+  });
+}
+
+export async function markAllNotificationsRead(userId: string) {
+  const result = await Notification.updateMany(
+    { userId: new Types.ObjectId(userId), readAt: null },
+    { $set: { readAt: new Date() } },
+  );
+  return result.modifiedCount;
+}
+
 export async function deleteNotification(notificationId: string, userId: string) {
   if (!Types.ObjectId.isValid(notificationId)) throw new Error("Invalid notification ID");
   const result = await Notification.deleteOne({

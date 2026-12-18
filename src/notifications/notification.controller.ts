@@ -4,8 +4,10 @@ import { recordAuditEvent } from "../audit/audit.service";
 import { getPlatformSettings } from "../modules/platform/platform.service";
 import {
   broadcastNotification,
+  countUnreadNotifications,
   deleteNotification,
   listNotifications,
+  markAllNotificationsRead,
   markNotificationRead,
 } from "./notification.service";
 
@@ -46,6 +48,28 @@ export async function markNotificationReadController(req: Request, res: Response
       success: false,
       message: error instanceof Error ? error.message : "Could not update notification",
     });
+  }
+}
+
+export async function unreadCountController(req: Request, res: Response) {
+  try {
+    if (!req.user) return res.status(401).json({ success: false, message: "Authentication required" });
+    const count = await countUnreadNotifications(req.user.id);
+    return res.status(200).json({ success: true, data: { count } });
+  } catch (error) {
+    console.error("Could not count unread notifications", error);
+    return res.status(500).json({ success: false, message: "Could not count unread notifications" });
+  }
+}
+
+export async function markAllReadController(req: Request, res: Response) {
+  try {
+    if (!req.user) return res.status(401).json({ success: false, message: "Authentication required" });
+    const updated = await markAllNotificationsRead(req.user.id);
+    return res.status(200).json({ success: true, data: { updated } });
+  } catch (error) {
+    console.error("Could not mark notifications as read", error);
+    return res.status(500).json({ success: false, message: "Could not mark notifications as read" });
   }
 }
 
