@@ -8,6 +8,7 @@ export class PaymentRepository {
     amount: number;
     currency: string;
     status?: PaymentStatus;
+    idempotencyKey?: string;
   }): Promise<Payment> {
     return Payment.create({
       bookingId: data.bookingId,
@@ -15,6 +16,7 @@ export class PaymentRepository {
       amount: data.amount,
       currency: data.currency,
       status: data.status ?? PaymentStatus.CREATED,
+      idempotencyKey: data.idempotencyKey ?? null,
     });
   }
 

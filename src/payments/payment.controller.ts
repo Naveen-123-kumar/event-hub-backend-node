@@ -24,6 +24,8 @@ import razorpay from "../integrations/razorpay/razorpay.client";
 import { notifyUser } from "../notifications/notification.service";
 import { redeemCouponForBooking } from "../customer/customer.service";
 import { Op } from "sequelize";
+import { confirmBookingPayment } from "../bookings/booking.service";
+import { PaymentReconciliation } from "./payment-reconciliation.model";
 
 const paymentListSchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
@@ -240,11 +242,13 @@ export const createPayment = async (req: Request, res: Response): Promise<void> 
     const paymentMethod = allowed.includes(methodRaw)
       ? (methodRaw as PaymentMethod)
       : undefined;
+    const idempotencyKey = req.header("Idempotency-Key")?.trim() || String(req.body?.idempotencyKey ?? "").trim();
 
     const order = await createPaymentOrder({
       bookingId,
       amount: booking.totalAmount,
       paymentMethod,
+      idempotencyKey,
     });
 
     booking.status = BookingStatus.PAYMENT_PENDING;
@@ -298,14 +302,6 @@ export const verifyPayment = async (req: Request, res: Response): Promise<void> 
       return;
     }
 
-    if (payment) {
-      payment.status = PaymentStatus.SUCCESS;
-      payment.razorpayPaymentId = paymentId || payment.razorpayPaymentId;
-      payment.paidAt = new Date();
-      await payment.save();
-      await recordCommission(payment);
-    }
-
     const booking = await Booking.findById(bookingId);
     if (!booking) {
       res.status(404).json({ success: false, message: "Booking not found" });
@@ -315,11 +311,53 @@ export const verifyPayment = async (req: Request, res: Response): Promise<void> 
       res.status(403).json({ success: false, message: "Forbidden" });
       return;
     }
-    if (booking.status !== BookingStatus.CONFIRMED) {
-      booking.status = BookingStatus.CONFIRMED;
-      booking.paymentStatus = BookingPaymentStatus.SUCCESS;
-      booking.paymentTransactionId = payment?.id ?? paymentId;
-      await booking.save();
+    if (booking.expiresAt.getTime() <= Date.now()) {
+      res.status(400).json({ success: false, message: "Booking hold has expired" });
+      return;
+    }
+    if (!OPEN_HOLD_STATUSES.includes(booking.status)) {
+      if (booking.status === BookingStatus.CONFIRMED && booking.paymentStatus === BookingPaymentStatus.SUCCESS) {
+        res.status(200).json({ success: true, message: "Payment already verified" });
+        return;
+      }
+      res.status(409).json({ success: false, message: "Booking is not awaiting payment" });
+      return;
+    }
+    if (!payment) {
+      res.status(404).json({ success: false, message: "Payment record not found" });
+      return;
+    }
+    if (Math.round(Number(payment.amount) * 100) !== Math.round(Number(booking.totalAmount) * 100)) {
+      res.status(400).json({ success: false, message: "Payment amount does not match the booking" });
+      return;
+    }
+
+    await PaymentReconciliation.findOneAndUpdate(
+      { paymentId: payment.id },
+      {
+        $setOnInsert: {
+          paymentId: payment.id,
+          bookingId,
+          razorpayOrderId: orderId,
+          razorpayPaymentId: paymentId,
+          status: "pending",
+          attempts: 0,
+        },
+      },
+      { upsert: true, new: true, setDefaultsOnInsert: true },
+    );
+
+    try {
+      await confirmBookingPayment(bookingId, payment.id);
+      payment.status = PaymentStatus.SUCCESS;
+      payment.razorpayPaymentId = paymentId;
+      payment.paidAt = new Date();
+      await payment.save();
+      await recordCommission(payment);
+      await PaymentReconciliation.updateOne(
+        { paymentId: payment.id },
+        { $set: { status: "processed", processedAt: new Date(), errorMessage: null }, $inc: { attempts: 1 } },
+      );
       if (booking.couponCode) {
         await redeemCouponForBooking(booking);
       }
@@ -328,6 +366,15 @@ export const verifyPayment = async (req: Request, res: Response): Promise<void> 
         body: `${booking.bookingNumber} is confirmed. Your tickets are ready.`,
         type: "payment",
       });
+    } catch (error) {
+      await PaymentReconciliation.updateOne(
+        { paymentId: payment.id },
+        {
+          $set: { status: "failed", errorMessage: error instanceof Error ? error.message : "Reconciliation failed" },
+          $inc: { attempts: 1 },
+        },
+      );
+      throw error;
     }
 
     res.status(200).json({
@@ -342,10 +389,45 @@ export const verifyPayment = async (req: Request, res: Response): Promise<void> 
   }
 };
 
+export const reconcilePendingPayments = async (): Promise<number> => {
+  const pending = await PaymentReconciliation.find({
+    status: { $in: ["pending", "failed"] },
+  }).limit(100).lean();
+  let reconciled = 0;
+  for (const record of pending) {
+    try {
+      const payment = await Payment.findByPk(record.paymentId);
+      if (!payment || payment.status !== PaymentStatus.SUCCESS) continue;
+      const booking = await Booking.findById(record.bookingId);
+      if (
+        !booking ||
+        booking.status === BookingStatus.CONFIRMED ||
+        booking.expiresAt.getTime() <= Date.now()
+      ) continue;
+      await confirmBookingPayment(record.bookingId, record.paymentId);
+      await PaymentReconciliation.updateOne(
+        { _id: record._id },
+        { $set: { status: "processed", processedAt: new Date(), errorMessage: null }, $inc: { attempts: 1 } },
+      );
+      reconciled += 1;
+    } catch (error) {
+      await PaymentReconciliation.updateOne(
+        { _id: record._id },
+        {
+          $set: { status: "failed", errorMessage: error instanceof Error ? error.message : "Reconciliation failed" },
+          $inc: { attempts: 1 },
+        },
+      );
+    }
+  }
+  return reconciled;
+};
+
 /** Duplicate Razorpay deliveries are swallowed by the unique eventId index. */
 export const handlePaymentWebhook = async (req: Request, res: Response): Promise<void> => {
+  let eventId = "";
   try {
-    const eventId = String(
+    eventId = String(
       req.header("x-razorpay-event-id") ?? req.body?.payload?.payment?.entity?.id ?? "",
     );
     const eventType = String(req.body?.event ?? "unknown");
@@ -378,37 +460,85 @@ export const handlePaymentWebhook = async (req: Request, res: Response): Promise
         attempts: 1,
       });
     } catch {
-      res.status(200).json({ success: true, message: "Duplicate webhook ignored" });
-      return;
+      const existing = await PaymentWebhookEvent.findOne({ where: { eventId } });
+      if (existing?.status === WebhookStatus.PROCESSED) {
+        res.status(200).json({ success: true, message: "Duplicate webhook ignored" });
+        return;
+      }
+      if (existing) {
+        existing.attempts += 1;
+        existing.status = WebhookStatus.PROCESSING;
+        existing.errorMessage = null;
+        await existing.save();
+      } else {
+        res.status(500).json({ success: false, message: "Webhook event could not be recorded" });
+        return;
+      }
     }
 
     const orderId = req.body?.payload?.payment?.entity?.order_id as string | undefined;
     if (paidEvent && orderId) {
       const payment = await Payment.findOne({ where: { razorpayOrderId: orderId } });
       if (payment) {
-        payment.status = PaymentStatus.SUCCESS;
-        payment.paidAt = new Date();
-        await payment.save();
-        await recordCommission(payment);
-        const booking = await Booking.findByIdAndUpdate(
-          payment.bookingId,
-          {
-            status: BookingStatus.CONFIRMED,
-            paymentStatus: BookingPaymentStatus.SUCCESS,
-          },
-          { new: true },
-        );
+        const booking = await Booking.findById(payment.bookingId);
+        if (
+          booking &&
+          booking.expiresAt.getTime() > Date.now() &&
+          OPEN_HOLD_STATUSES.includes(booking.status)
+        ) {
+          const webhookPaymentId = String(
+            req.body?.payload?.payment?.entity?.id ?? payment.razorpayPaymentId ?? "",
+          );
+          await PaymentReconciliation.findOneAndUpdate(
+            { paymentId: payment.id },
+            {
+              $setOnInsert: {
+                paymentId: payment.id,
+                bookingId: payment.bookingId,
+                razorpayOrderId: orderId,
+                razorpayPaymentId: webhookPaymentId,
+                status: "pending",
+                attempts: 0,
+              },
+            },
+            { upsert: true, new: true, setDefaultsOnInsert: true },
+          );
+          try {
+            await confirmBookingPayment(payment.bookingId, payment.id);
+            payment.status = PaymentStatus.SUCCESS;
+            payment.razorpayPaymentId = webhookPaymentId || payment.razorpayPaymentId;
+            payment.paidAt = new Date();
+            await payment.save();
+            await recordCommission(payment);
+            await PaymentReconciliation.updateOne(
+              { paymentId: payment.id },
+              { $set: { status: "processed", processedAt: new Date(), errorMessage: null }, $inc: { attempts: 1 } },
+            );
+          } catch (error) {
+            await PaymentReconciliation.updateOne(
+              { paymentId: payment.id },
+              {
+                $set: { status: "failed", errorMessage: error instanceof Error ? error.message : "Webhook reconciliation failed" },
+                $inc: { attempts: 1 },
+              },
+            );
+            throw error;
+          }
+        }
         if (booking) {
-          if (booking.couponCode) {
-            await redeemCouponForBooking(booking).catch((error: unknown) => {
-              console.error("Coupon redemption failed after webhook", error);
+          const confirmed = await Booking.findById(payment.bookingId);
+          if (confirmed?.paymentStatus === BookingPaymentStatus.SUCCESS) {
+            if (booking.couponCode) {
+              await redeemCouponForBooking(booking).catch((error: unknown) => {
+                console.error("Coupon redemption failed after webhook", error);
+              });
+            }
+            void notifyUser(booking.userId.toString(), {
+              title: "Payment successful",
+              body: `${booking.bookingNumber} is confirmed. Your tickets are ready.`,
+              type: "payment",
             });
           }
-          void notifyUser(booking.userId.toString(), {
-            title: "Payment successful",
-            body: `${booking.bookingNumber} is confirmed. Your tickets are ready.`,
-            type: "payment",
-          });
         }
       }
     }
@@ -421,6 +551,10 @@ export const handlePaymentWebhook = async (req: Request, res: Response): Promise
           await failedPayment.save();
           const booking = await Booking.findById(failedPayment.bookingId);
           if (booking) {
+            await Booking.updateOne(
+              { _id: booking._id, status: { $in: OPEN_HOLD_STATUSES } },
+              { $set: { paymentStatus: BookingPaymentStatus.FAILED } },
+            );
             void notifyUser(booking.userId.toString(), {
               title: "Payment failed",
               body: `Payment for ${booking.bookingNumber} did not go through. You can try again before the hold expires.`,
@@ -463,6 +597,13 @@ export const handlePaymentWebhook = async (req: Request, res: Response): Promise
 
     res.status(200).json({ success: true });
   } catch (error) {
+    const failedWebhook = await PaymentWebhookEvent.findOne({ where: { eventId } });
+    if (failedWebhook) {
+      failedWebhook.status = WebhookStatus.FAILED;
+      failedWebhook.errorMessage = error instanceof Error ? error.message : "Webhook processing failed";
+      failedWebhook.attempts += 1;
+      await failedWebhook.save();
+    }
     res.status(200).json({
       success: false,
       message: error instanceof Error ? error.message : "Webhook processing failed",

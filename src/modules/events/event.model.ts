@@ -16,6 +16,8 @@ export interface IEvent {
   endDate: Date;
 
   capacity: number;
+  reservedQuantity: number;
+  confirmedQuantity: number;
   registeredCount: number;
   imageUrl?: string;
 
@@ -90,6 +92,16 @@ const eventSchema = new Schema<IEvent>(
       type: Number,
       required: true,
       min: 1,
+    },
+    reservedQuantity: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    confirmedQuantity: {
+      type: Number,
+      default: 0,
+      min: 0,
     },
 
     registeredCount: {

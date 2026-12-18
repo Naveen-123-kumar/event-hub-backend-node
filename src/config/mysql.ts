@@ -2,6 +2,7 @@ import { Sequelize } from "sequelize-typescript";
 import dotenv from "dotenv";
 import { Payment } from "../payments/payment.model";
 import { PaymentWebhookEvent } from "../payments/payment-webhook.model";
+import { PaymentInitiation } from "../payments/payment-initiation.model";
 dotenv.config();
 
 const sequelize = new Sequelize({
@@ -13,7 +14,7 @@ const sequelize = new Sequelize({
   password: process.env.MYSQL_PASSWORD,
   database: process.env.MYSQL_DATABASE,
 
-  models: [Payment, PaymentWebhookEvent],
+  models: [Payment, PaymentWebhookEvent, PaymentInitiation],
 
   logging: process.env.NODE_ENV === "development" ? console.log : false,
 
@@ -37,6 +38,7 @@ export const connectMySQL = async (): Promise<void> => {
       CREATE TABLE IF NOT EXISTS payments (
         id CHAR(36) NOT NULL PRIMARY KEY,
         booking_id VARCHAR(100) NOT NULL,
+        idempotency_key VARCHAR(120) NULL,
         razorpay_order_id VARCHAR(100) NOT NULL,
         razorpay_payment_id VARCHAR(100) NULL,
         amount BIGINT NOT NULL,
@@ -52,6 +54,8 @@ export const connectMySQL = async (): Promise<void> => {
         UNIQUE KEY payments_razorpay_order_id (razorpay_order_id),
         UNIQUE KEY payments_razorpay_payment_id (razorpay_payment_id),
         KEY payments_booking_id (booking_id)
+        ,UNIQUE KEY payments_booking_id_unique (booking_id)
+        ,UNIQUE KEY payments_idempotency_key_unique (idempotency_key)
       )
     `);
     await sequelize.query(`
@@ -69,6 +73,52 @@ export const connectMySQL = async (): Promise<void> => {
         UNIQUE KEY payment_webhook_events_event_id (event_id)
       )
     `);
+    await sequelize.query(`
+      CREATE TABLE IF NOT EXISTS payment_initiations (
+        id CHAR(36) NOT NULL PRIMARY KEY,
+        booking_id VARCHAR(100) NOT NULL,
+        idempotency_key VARCHAR(120) NOT NULL,
+        razorpay_order_id VARCHAR(100) NULL,
+        status ENUM('processing', 'ready', 'failed') NOT NULL DEFAULT 'processing',
+        error_message TEXT NULL,
+        created_at DATETIME NOT NULL,
+        updated_at DATETIME NOT NULL,
+        UNIQUE KEY payment_initiations_booking_id (booking_id),
+        UNIQUE KEY payment_initiations_idempotency_key (idempotency_key),
+        UNIQUE KEY payment_initiations_razorpay_order_id (razorpay_order_id)
+      )
+    `);
+
+    const [paymentColumns] = await sequelize.query(
+      `SELECT COLUMN_NAME FROM information_schema.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'payments'`,
+    );
+    const paymentColumnNames = new Set(
+      (paymentColumns as Array<{ COLUMN_NAME: string }>).map((row) => row.COLUMN_NAME),
+    );
+    if (!paymentColumnNames.has("idempotency_key")) {
+      await sequelize.query(
+        `ALTER TABLE payments ADD COLUMN idempotency_key VARCHAR(120) NULL`,
+      );
+    }
+
+    const [paymentIndexes] = await sequelize.query(
+      `SELECT INDEX_NAME FROM information_schema.STATISTICS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'payments'`,
+    );
+    const paymentIndexNames = new Set(
+      (paymentIndexes as Array<{ INDEX_NAME: string }>).map((row) => row.INDEX_NAME),
+    );
+    if (!paymentIndexNames.has("payments_booking_id_unique")) {
+      await sequelize.query(
+        `ALTER TABLE payments ADD UNIQUE INDEX payments_booking_id_unique (booking_id)`,
+      );
+    }
+    if (!paymentIndexNames.has("payments_idempotency_key_unique")) {
+      await sequelize.query(
+        `ALTER TABLE payments ADD UNIQUE INDEX payments_idempotency_key_unique (idempotency_key)`,
+      );
+    }
     console.log("MySQL connected; payment tables are ready");
   } catch (error) {
     console.error("MySQL connection failed:", error);

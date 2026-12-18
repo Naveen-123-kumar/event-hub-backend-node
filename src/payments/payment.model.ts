@@ -38,8 +38,17 @@ export class Payment extends Model {
     type: DataType.STRING(100),
     field: "booking_id",
     allowNull: false,
+    unique: true,
   })
   declare bookingId: string;
+
+  @Column({
+    type: DataType.STRING(120),
+    field: "idempotency_key",
+    unique: true,
+    allowNull: true,
+  })
+  declare idempotencyKey: string | null;
 
   /**
    * Razorpay Order ID

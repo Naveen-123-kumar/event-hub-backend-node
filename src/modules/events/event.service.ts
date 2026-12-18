@@ -28,6 +28,8 @@ export const createEvent = async (
     createdBy,
     status: EventStatus.DRAFT,
     registeredCount: 0,
+    reservedQuantity: 0,
+    confirmedQuantity: 0,
   });
 
   if (assignToCreator) {

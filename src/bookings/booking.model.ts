@@ -39,6 +39,7 @@ const bookingItemSchema = new Schema(
 
 export interface IBooking {
   bookingNumber: string;
+  idempotencyKey?: string;
 
   userId: Types.ObjectId;
   organizationId: Types.ObjectId;
@@ -82,6 +83,13 @@ export type BookingDocument = HydratedDocument<IBooking>;
 
 const bookingSchema = new Schema<IBooking>(
   {
+    idempotencyKey: {
+      type: String,
+      trim: true,
+      maxlength: 120,
+      sparse: true,
+      index: true,
+    },
     bookingNumber: {
       type: String,
       required: true,

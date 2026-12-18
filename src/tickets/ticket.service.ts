@@ -54,6 +54,8 @@ export const createTicket = async (
     price: data.price,
     quantity: data.quantity,
     availableQuantity: data.quantity,
+    heldQuantity: 0,
+    soldQuantity: 0,
     saleStartDate: data.saleStartDate,
     saleEndDate: data.saleEndDate,
     status: TicketStatus.ACTIVE,
@@ -147,7 +149,8 @@ export const updateTicket = async (
     throw new Error("Ticket not found");
   }
 
-  const soldQuantity = ticket.quantity - ticket.availableQuantity;
+  const soldQuantity = ticket.soldQuantity ?? ticket.quantity - ticket.availableQuantity - (ticket.heldQuantity ?? 0);
+  const heldQuantity = ticket.heldQuantity ?? 0;
   if (data.quantity !== undefined && data.quantity < soldQuantity) {
     throw new Error(
       `Quantity cannot be less than sold quantity (${soldQuantity})`,
@@ -176,7 +179,7 @@ export const updateTicket = async (
   }
 
   if (data.quantity !== undefined) {
-    const newAvailableQuantity = data.quantity - soldQuantity;
+    const newAvailableQuantity = data.quantity - heldQuantity - soldQuantity;
 
     ticket.quantity = data.quantity;
     ticket.availableQuantity = newAvailableQuantity;
@@ -223,7 +226,7 @@ export const deleteTicket = async (
     throw new Error("Ticket not found");
   }
 
-  const soldQuantity = ticket.quantity - ticket.availableQuantity;
+  const soldQuantity = ticket.soldQuantity ?? ticket.quantity - ticket.availableQuantity - (ticket.heldQuantity ?? 0);
 
   if (soldQuantity > 0) {
     throw new Error(

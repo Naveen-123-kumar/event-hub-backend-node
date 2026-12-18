@@ -1,4 +1,5 @@
 import { Types } from "mongoose";
+import crypto from "crypto";
 import { User } from "../modules/auth/auth.model";
 import { UserRole } from "../modules/auth/auth.types";
 import { searchRegex } from "../utils/search";
@@ -10,7 +11,7 @@ import { Ticket } from "../tickets/ticket.model";
 import { TicketStatus } from "../tickets/ticket.types";
 import { getPlatformSettings } from "../modules/platform/platform.service";
 
-import { Booking } from "./booking.model";
+import { Booking, BookingDocument } from "./booking.model";
 import {
   BookingStatus,
   OPEN_HOLD_STATUSES,
@@ -23,22 +24,13 @@ import {
   applyCouponDiscount,
   validateCoupon,
 } from "../customer/customer.service";
-
-const bookingIdempotency = new Map<string, { bookingId: string; expiresAt: number }>();
+import { BookingIdempotency } from "./booking-idempotency.model";
 
 export const createBooking = async (
   userId: string,
   input: CreateBookingInput,
   options: { idempotencyKey?: string } = {},
 ) => {
-  if (options.idempotencyKey) {
-    const cacheKey = `${userId}:${options.idempotencyKey}`;
-    const cached = bookingIdempotency.get(cacheKey);
-    if (cached && cached.expiresAt > Date.now()) {
-      const existing = await Booking.findById(cached.bookingId).lean();
-      if (existing) return existing;
-    }
-  }
   if (!Types.ObjectId.isValid(userId)) {
     throw new Error("Invalid user ID");
   }
@@ -63,13 +55,36 @@ export const createBooking = async (
     merged.set(item.ticketId, (merged.get(item.ticketId) ?? 0) + item.quantity);
   }
   const items = [...merged.entries()].map(([ticketId, quantity]) => ({ ticketId, quantity }));
+  const requestHash = crypto
+    .createHash("sha256")
+    .update(JSON.stringify({
+      eventId: input.eventId,
+      items,
+      couponCode: input.couponCode?.trim().toUpperCase() ?? null,
+    }))
+    .digest("hex");
 
-  await expireStaleBookings();
+  if (options.idempotencyKey) {
+    const existingIdempotency = await BookingIdempotency.findOne({
+      userId: new Types.ObjectId(userId),
+      idempotencyKey: options.idempotencyKey,
+    }).lean();
+    if (existingIdempotency) {
+      if (existingIdempotency.requestHash !== requestHash) {
+        throw new Error("Idempotency key was reused with a different booking request");
+      }
+      if (existingIdempotency.expiresAt > new Date()) {
+        const existingBooking = await Booking.findById(existingIdempotency.bookingId).lean();
+        if (existingBooking) return existingBooking;
+      }
+    }
+  }
 
   const session = await Booking.startSession();
 
   try {
-    session.startTransaction();
+    let createdBooking = null as unknown as BookingDocument | null;
+    await session.withTransaction(async () => {
 
     const eventId = new Types.ObjectId(input.eventId);
     const customerId = new Types.ObjectId(userId);
@@ -90,15 +105,21 @@ export const createBooking = async (
     }
 
     const requested = items.reduce((sum, item) => sum + item.quantity, 0);
-    const active = await Booking.find({
-      eventId: event._id,
-      status: { $in: [...OPEN_HOLD_STATUSES, BookingStatus.CONFIRMED] },
-    }).session(session);
-    const used = active.reduce(
-      (sum, booking) => sum + booking.items.reduce((itemSum, item) => itemSum + item.quantity, 0),
-      0,
+    const reservedEvent = await Event.findOneAndUpdate(
+      {
+        _id: event._id,
+        status: EventStatus.PUBLISHED,
+        $expr: {
+          $lte: [
+            { $add: [{ $ifNull: ["$reservedQuantity", 0] }, requested] },
+            "$capacity",
+          ],
+        },
+      },
+      { $inc: { reservedQuantity: requested } },
+      { new: true, session },
     );
-    if (used + requested > event.capacity) {
+    if (!reservedEvent) {
       throw new Error("Event capacity exceeded");
     }
 
@@ -134,6 +155,7 @@ export const createBooking = async (
         {
           $inc: {
             availableQuantity: -item.quantity,
+            heldQuantity: item.quantity,
           },
         },
         {
@@ -195,6 +217,7 @@ export const createBooking = async (
           discountAmount,
           couponCode,
           totalAmount,
+          idempotencyKey: options.idempotencyKey,
           status: BookingStatus.RESERVED,
           paymentStatus: PaymentStatus.PENDING,
           expiresAt,
@@ -205,24 +228,44 @@ export const createBooking = async (
       },
     );
 
-    await session.commitTransaction();
-
     if (options.idempotencyKey) {
-      bookingIdempotency.set(`${userId}:${options.idempotencyKey}`, {
-        bookingId: booking._id.toString(),
-        expiresAt: Date.now() + 15 * 60_000,
-      });
+      await BookingIdempotency.create(
+        [{
+          userId: customerId,
+          idempotencyKey: options.idempotencyKey,
+          requestHash,
+          bookingId: booking._id,
+          expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+        }],
+        { session },
+      );
     }
 
-    void notifyUser(userId, {
-      title: "Booking hold created",
-      body: `${booking.bookingNumber} is reserved. Complete payment before it expires.`,
-      type: "booking",
+    createdBooking = booking;
+    }, {
+      readConcern: { level: "snapshot" },
+      writeConcern: { w: "majority" },
     });
 
-    return booking;
+    if (!createdBooking) throw new Error("Booking transaction did not create a hold");
+    void notifyUser(userId, {
+      title: "Booking hold created",
+      body: `${createdBooking.bookingNumber} is reserved. Complete payment before it expires.`,
+      type: "booking",
+    });
+    return createdBooking;
   } catch (error) {
-    await session.abortTransaction();
+    if (options.idempotencyKey) {
+      const existingIdempotency = await BookingIdempotency.findOne({
+        userId: new Types.ObjectId(userId),
+        idempotencyKey: options.idempotencyKey,
+        requestHash,
+      }).lean();
+      if (existingIdempotency) {
+        const existingBooking = await Booking.findById(existingIdempotency.bookingId).lean();
+        if (existingBooking) return existingBooking;
+      }
+    }
     throw error;
   } finally {
     await session.endSession();
@@ -239,37 +282,47 @@ export const expireStaleBookings = async () => {
   for (const row of due) {
     const session = await Booking.startSession();
     try {
-      session.startTransaction();
-      const booking = await Booking.findOne({
+      let expiredBooking = null as unknown as BookingDocument | null;
+      await session.withTransaction(async () => {
+        const booking = await Booking.findOne({
         _id: row._id,
         status: { $in: OPEN_HOLD_STATUSES },
         expiresAt: { $lte: new Date() },
       }).session(session);
       if (!booking) {
-        await session.abortTransaction();
-        continue;
+        return;
       }
       for (const item of booking.items) {
         const ticket = await Ticket.findOneAndUpdate(
           { _id: item.ticketId, eventId: booking.eventId },
-          { $inc: { availableQuantity: item.quantity } },
+          { $inc: { availableQuantity: item.quantity, heldQuantity: -item.quantity } },
           { new: true, session },
         );
         if (!ticket) {
           throw new Error(`Ticket not found: ${item.ticketId.toString()}`);
         }
       }
+      await Event.updateOne(
+        { _id: booking.eventId },
+        { $inc: { reservedQuantity: -booking.items.reduce((sum, item) => sum + item.quantity, 0) } },
+        { session },
+      );
       booking.status = BookingStatus.EXPIRED;
       await booking.save({ session });
-      await session.commitTransaction();
-      void notifyUser(booking.userId.toString(), {
-        title: "Booking hold expired",
-        body: `${booking.bookingNumber} expired before payment. Inventory was released.`,
-        type: "booking",
+      expiredBooking = booking;
+      }, {
+        readConcern: { level: "snapshot" },
+        writeConcern: { w: "majority" },
       });
-      expired += 1;
+      if (expiredBooking) {
+        void notifyUser(expiredBooking.userId.toString(), {
+          title: "Booking hold expired",
+          body: `${expiredBooking.bookingNumber} expired before payment. Inventory was released.`,
+          type: "booking",
+        });
+        expired += 1;
+      }
     } catch (error) {
-      await session.abortTransaction();
       console.error("Failed to expire booking", row._id.toString(), error);
     } finally {
       await session.endSession();
@@ -459,6 +512,68 @@ export const getBookingForActor = async (
   return getBookingById(bookingId, actor.id);
 };
 
+export const confirmBookingPayment = async (
+  bookingId: string,
+  paymentId: string,
+): Promise<BookingDocument | null> => {
+  if (!Types.ObjectId.isValid(bookingId)) throw new Error("Invalid booking ID");
+
+  const session = await Booking.startSession();
+  let confirmedBooking = null as unknown as BookingDocument | null;
+  try {
+    await session.withTransaction(async () => {
+      const booking = await Booking.findOneAndUpdate(
+        {
+          _id: new Types.ObjectId(bookingId),
+          status: { $in: OPEN_HOLD_STATUSES },
+          expiresAt: { $gt: new Date() },
+          paymentStatus: { $ne: PaymentStatus.SUCCESS },
+        },
+        {
+          $set: {
+            status: BookingStatus.CONFIRMED,
+            paymentStatus: PaymentStatus.SUCCESS,
+            paymentTransactionId: paymentId,
+          },
+        },
+        { new: true, session, runValidators: true },
+      );
+      if (!booking) {
+        throw Object.assign(new Error("Booking hold is expired, cancelled, or already confirmed"), {
+          code: "INVALID_BOOKING_HOLD",
+        });
+      }
+
+      const quantity = booking.items.reduce((sum, item) => sum + item.quantity, 0);
+      for (const item of booking.items) {
+        const ticket = await Ticket.findOneAndUpdate(
+          {
+            _id: item.ticketId,
+            eventId: booking.eventId,
+            heldQuantity: { $gte: item.quantity },
+          },
+          { $inc: { heldQuantity: -item.quantity, soldQuantity: item.quantity } },
+          { new: true, session },
+        );
+        if (!ticket) throw new Error(`Cannot confirm ticket hold: ${item.ticketId.toString()}`);
+      }
+
+      await Event.updateOne(
+        { _id: booking.eventId, reservedQuantity: { $gte: quantity } },
+        { $inc: { reservedQuantity: -quantity, confirmedQuantity: quantity, registeredCount: quantity } },
+        { session },
+      );
+      confirmedBooking = booking;
+    }, {
+      readConcern: { level: "snapshot" },
+      writeConcern: { w: "majority" },
+    });
+    return confirmedBooking;
+  } finally {
+    await session.endSession();
+  }
+};
+
 export const getBookingById = async (bookingId: string, userId: string) => {
   if (!Types.ObjectId.isValid(bookingId)) {
     throw new Error("Invalid booking ID");
@@ -492,7 +607,8 @@ export const cancelBooking = async (bookingId: string, userId: string) => {
   const session = await Booking.startSession();
 
   try {
-    session.startTransaction();
+    let cancelledBooking = null as unknown as BookingDocument | null;
+    await session.withTransaction(async () => {
 
     const booking = await Booking.findOne({
       _id: new Types.ObjectId(bookingId),
@@ -532,11 +648,7 @@ export const cancelBooking = async (bookingId: string, userId: string) => {
           _id: item.ticketId,
           eventId: booking.eventId,
         },
-        {
-          $inc: {
-            availableQuantity: item.quantity,
-          },
-        },
+        { $inc: { availableQuantity: item.quantity, heldQuantity: -item.quantity } },
         {
           new: true,
           session,
@@ -548,23 +660,32 @@ export const cancelBooking = async (bookingId: string, userId: string) => {
       }
     }
 
+    await Event.updateOne(
+      { _id: booking.eventId },
+      { $inc: { reservedQuantity: -booking.items.reduce((sum, item) => sum + item.quantity, 0) } },
+      { session },
+    );
+
     booking.status = BookingStatus.CANCELLED;
 
     await booking.save({
       session,
     });
+    cancelledBooking = booking;
+    }, {
+      readConcern: { level: "snapshot" },
+      writeConcern: { w: "majority" },
+    });
 
-    await session.commitTransaction();
-
+    if (!cancelledBooking) throw new Error("Cancellation did not complete");
     void notifyUser(userId, {
       title: "Booking cancelled",
-      body: `${booking.bookingNumber} was cancelled and inventory was released.`,
+      body: `${cancelledBooking.bookingNumber} was cancelled and inventory was released.`,
       type: "booking",
     });
 
-    return booking;
+    return cancelledBooking;
   } catch (error) {
-    await session.abortTransaction();
     throw error;
   } finally {
     await session.endSession();

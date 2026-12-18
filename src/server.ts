@@ -4,6 +4,7 @@ import { env } from "./config/env";
 import { connectDatabase } from "./config/database";
 import { connectMySQL } from "./config/mysql";
 import { verifySmtpConnection } from "./modules/services/email.service";
+import { reconcilePendingPayments } from "./payments/payment.controller";
 
 const startServer = async (): Promise<void> => {
   await connectDatabase();
@@ -21,6 +22,9 @@ const startServer = async (): Promise<void> => {
   setInterval(() => {
     expireStaleBookings().catch((error) => {
       console.error("Failed to expire ticket holds", error);
+    });
+    reconcilePendingPayments().catch((error) => {
+      console.error("Failed to reconcile payments", error);
     });
   }, 60_000);
 };

@@ -10,6 +10,8 @@ export interface ITicket {
   price: number;
   quantity: number;
   availableQuantity: number;
+  heldQuantity: number;
+  soldQuantity: number;
   saleStartDate: Date;
   saleEndDate: Date;
   status: TicketStatus;
@@ -61,6 +63,16 @@ const ticketSchema = new Schema<ITicket>(
     availableQuantity: {
       type: Number,
       required: true,
+      min: 0,
+    },
+    heldQuantity: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    soldQuantity: {
+      type: Number,
+      default: 0,
       min: 0,
     },
 
