@@ -29,6 +29,14 @@ export interface CreateEventManagerInput {
   organizationId?: string;
 }
 
+export interface CreateSupportAgentInput {
+  name: string;
+  email: string;
+  phone?: string;
+  password: string;
+  organizationId: string;
+}
+
 export interface UpdateEventManagerInput {
   name?: string;
   email?: string;

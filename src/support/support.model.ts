@@ -15,6 +15,16 @@ export enum SupportTicketPriority {
   URGENT = "urgent",
 }
 
+export enum SupportTicketCategory {
+  GENERAL = "general",
+  BOOKING = "booking",
+  PAYMENT = "payment",
+  REFUND = "refund",
+  EVENT = "event",
+  ACCOUNT = "account",
+  TECHNICAL = "technical",
+}
+
 export interface ISupportTicket extends Document {
   userId: Types.ObjectId;
   organizationId?: Types.ObjectId;
@@ -25,6 +35,8 @@ export interface ISupportTicket extends Document {
   priority: SupportTicketPriority;
   assignedTo?: Types.ObjectId;
   resolution?: string;
+  category: SupportTicketCategory;
+  escalatedAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -50,6 +62,13 @@ const supportTicketSchema = new Schema<ISupportTicket>(
     },
     assignedTo: { type: Schema.Types.ObjectId, ref: "User" },
     resolution: { type: String, trim: true, maxlength: 3000 },
+    category: {
+      type: String,
+      enum: Object.values(SupportTicketCategory),
+      default: SupportTicketCategory.GENERAL,
+      index: true,
+    },
+    escalatedAt: { type: Date, default: null },
   },
   { timestamps: true },
 );

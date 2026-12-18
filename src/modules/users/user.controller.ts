@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 import {
   createEventManagerSchema,
   createOrganizationAdminSchema,
+  createSupportAgentSchema,
   getUsersQuerySchema,
   updateEventManagerAssignmentsSchema,
   updateEventManagerSchema,
@@ -14,6 +15,7 @@ import {
 
 import {
   createOrganizationAdmin,
+  createSupportAgent,
   createEventManager,
   deleteUser,
   getEventManagerAssignments,
@@ -84,6 +86,38 @@ export const createOrganizationAdminController = async (
         error instanceof Error
           ? error.message
           : "Failed to create Organization Admin",
+    });
+  }
+};
+
+export const createSupportAgentController = async (req: Request, res: Response) => {
+  try {
+    if (!req.user) return res.status(401).json({ success: false, message: "Authentication required" });
+    const data = createSupportAgentSchema.parse(req.body);
+    const user = await createSupportAgent(data, {
+      userId: req.user.id,
+      role: req.user.role,
+      organizationId: req.user.organizationId,
+    });
+    await recordAuditEvent({
+      actor: req.user,
+      action: "user.support_agent_created",
+      targetType: "user",
+      targetId: String(user.id),
+      organizationId: data.organizationId,
+      metadata: { role: user.role },
+      requestId: req.header("x-request-id"),
+      ipAddress: req.ip,
+    });
+    return res.status(201).json({
+      success: true,
+      message: "Support Agent created successfully",
+      data: user,
+    });
+  } catch (error) {
+    return res.status(400).json({
+      success: false,
+      message: error instanceof Error ? error.message : "Failed to create Support Agent",
     });
   }
 };

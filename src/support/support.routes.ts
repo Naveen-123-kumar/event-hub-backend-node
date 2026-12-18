@@ -5,7 +5,10 @@ import { authorize } from "../middleware/authorization.middleware";
 import { Permission } from "../modules/auth/auth.types";
 import {
   createSupportTicketController,
+  getSupportDashboardController,
+  getSupportTicketController,
   listSupportTicketsController,
+  addSupportMessageController,
   updateSupportTicketController,
 } from "./support.controller";
 
@@ -23,11 +26,29 @@ router.get(
   authorize(Permission.SUPPORT_VIEW),
   listSupportTicketsController,
 );
+router.get(
+  "/dashboard",
+  authenticate,
+  authorize(Permission.SUPPORT_VIEW),
+  getSupportDashboardController,
+);
+router.get(
+  "/tickets/:ticketId",
+  authenticate,
+  authorize(Permission.SUPPORT_VIEW),
+  getSupportTicketController,
+);
 router.patch(
   "/tickets/:ticketId",
   authenticate,
   authorize(Permission.SUPPORT_MANAGE),
   updateSupportTicketController,
+);
+router.post(
+  "/tickets/:ticketId/messages",
+  authenticate,
+  authorize(Permission.SUPPORT_CREATE),
+  addSupportMessageController,
 );
 
 router.get(

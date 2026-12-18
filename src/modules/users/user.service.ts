@@ -16,6 +16,7 @@ import { searchRegex } from "../../utils/search";
 import {
   CreateEventManagerInput,
   CreateOrganizationAdminInput,
+  CreateSupportAgentInput,
   GetUsersQuery,
   UpdateEventManagerInput,
   UpdateUserInput,
@@ -71,6 +72,49 @@ export const createOrganizationAdmin = async (
     email: user.email,
     role: user.role,
     organizationId: user.organizationId,
+    isEmailVerified: user.isEmailVerified,
+    createdAt: user.createdAt,
+  };
+};
+
+export const createSupportAgent = async (
+  data: CreateSupportAgentInput,
+  currentUser: AccessTokenPayload,
+) => {
+  if (currentUser.role !== UserRole.SUPER_ADMIN) {
+    throw Object.assign(new Error("Only a Super Admin can create Support Agent accounts"), {
+      statusCode: 403,
+    });
+  }
+  if (!Types.ObjectId.isValid(data.organizationId)) {
+    throw new Error("Invalid organization ID");
+  }
+  const organization = await Organization.findById(data.organizationId).select("status");
+  if (!organization || organization.status !== "active") {
+    throw new Error("Support Agent organization must be active");
+  }
+  const email = data.email.toLowerCase().trim();
+  if (await User.findOne({ email }).select("_id")) {
+    throw new Error("User with this email already exists");
+  }
+  const user = await User.create({
+    name: data.name.trim(),
+    email,
+    phone: data.phone?.trim() || undefined,
+    password: await bcrypt.hash(data.password, 12),
+    isEmailVerified: true,
+    authProvider: "local",
+    role: UserRole.SUPPORT_AGENT,
+    organizationId: new Types.ObjectId(data.organizationId),
+  });
+  return {
+    id: user._id.toString(),
+    name: user.name,
+    email: user.email,
+    phone: user.phone,
+    role: user.role,
+    organizationId: user.organizationId,
+    accountStatus: user.accountStatus,
     isEmailVerified: user.isEmailVerified,
     createdAt: user.createdAt,
   };

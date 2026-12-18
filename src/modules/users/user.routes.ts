@@ -8,6 +8,7 @@ import { Permission } from "../auth/auth.types";
 import {
   createEventManagerController,
   createOrganizationAdminController,
+  createSupportAgentController,
   deleteOwnAccountController,
   deleteUserController,
   getUserController,
@@ -66,6 +67,13 @@ router.post(
   authenticate,
   authorize(Permission.USER_CREATE),
   createOrganizationAdminController,
+);
+
+router.post(
+  "/support-agents",
+  authenticate,
+  authorize(Permission.USER_CREATE),
+  createSupportAgentController,
 );
 
 router.get(

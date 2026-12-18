@@ -24,6 +24,14 @@ export const createEventManagerSchema = z.object({
   organizationId: z.string().regex(/^[0-9a-fA-F]{24}$/, "Invalid organization ID").optional(),
 });
 
+export const createSupportAgentSchema = z.object({
+  name: z.string().trim().min(1).max(100),
+  email: z.string().trim().email("Invalid email address"),
+  phone: z.string().trim().max(30).optional(),
+  password: z.string().min(8).max(100),
+  organizationId: z.string().regex(/^[0-9a-fA-F]{24}$/, "Invalid organization ID"),
+});
+
 export const updateEventManagerSchema = z.object({
   name: z.string().trim().min(1).max(100).optional(),
   email: z.string().trim().email("Invalid email address").optional(),

@@ -338,7 +338,18 @@ export const OAuthCode = mongoose.model<IOAuthCode>("OAuthCode", oauthCodeSchema
 export const User = mongoose.model<IUser>("User", userSchema);
 
 export async function ensureUserIndexes(): Promise<void> {
-  const indexes = await User.collection.indexes();
+  let indexes: Awaited<ReturnType<typeof User.collection.indexes>> = [];
+  try {
+    indexes = await User.collection.indexes();
+  } catch (error) {
+    if (
+      !(error instanceof Error) ||
+      !("code" in error) ||
+      (error as Error & { code?: number }).code !== 26
+    ) {
+      throw error;
+    }
+  }
   const providerIndex = indexes.find(
     (index) => index.name === "authProvider_1_providerId_1",
   );
