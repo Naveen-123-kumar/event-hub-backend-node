@@ -46,7 +46,7 @@ async function bookingTotals(match: Record<string, unknown>) {
   };
 }
 
-async function paymentTotals(bookingIds?: string[]) {
+export async function paymentTotals(bookingIds?: string[]) {
   const where: Record<string | symbol, unknown> = {};
   if (bookingIds) where.bookingId = { [Op.in]: bookingIds };
   const successfulWhere = { ...where, status: SqlPaymentStatus.SUCCESS };

@@ -63,3 +63,42 @@ The unread count and read operations apply only to the authenticated user.
 
 On startup, the backend verifies MySQL and creates either payment table if it
 is missing. Existing tables are not altered automatically.
+
+## Asynchronous reports
+
+Configure `AWS_REGION` and `REPORT_S3_BUCKET`, and provide AWS credentials through
+the SDK credential chain or an IAM role. For compatible storage, optionally set
+`REPORT_S3_ENDPOINT` and `REPORT_S3_FORCE_PATH_STYLE=true`. The bucket must be
+private, support AES256 server-side encryption and multipart uploads, and allow
+the backend to read, write, delete, and abort multipart uploads under `reports/`.
+Configure lifecycle rules to remove expired reports and inputs and abort
+incomplete multipart uploads. Encryption alone does not make a bucket private.
+The backend returns 503 for report creation until storage is configured.
+
+Authenticated super admins, organization admins, and assigned event managers can
+create CSV or PDF jobs with `POST /api/reports/bookings` or
+`POST /api/reports/tickets`. The JSON body accepts `format` (`csv` or `pdf`),
+optional `eventId`, `organizationId`, `startDate`, and `endDate`. Event managers
+must specify an assigned event. An optional `Idempotency-Key` header prevents
+duplicate report creation for the same request.
+
+Use `GET /api/reports/jobs` (optional `eventId` filter), `GET
+/api/reports/jobs/:jobId`, `POST /api/reports/jobs/:jobId/retry`, and `GET
+/api/reports/jobs/:jobId/download` to list, inspect, retry, and download jobs.
+Only the requesting user, retaining the original role and current scope access,
+can access a job. Lists return the latest 25 matching jobs.
+
+`POST /api/reports/validate-csv` accepts a raw `text/csv` body up to 512 MB,
+with optional `eventId` and `organizationId` query parameters. Validation
+does not modify bookings. The required columns, in order, are
+`bookingNumber,eventId,organizationId,status,paymentStatus,totalAmount,createdAt`.
+Its job result reports valid and invalid row counts, not a row-by-row error file.
+
+Ticket reports show current ticket inventory; optional date filters apply to
+booking and financial summaries, not the current inventory counters. Admin
+summaries include cancellation quantities and payment totals; event-manager
+summaries omit cancelled booking and financial information. Reports are streamed
+and are not point-in-time snapshots: concurrent changes can affect totals.
+MongoDB job leases allow retries and recovery after process failure, but work may
+execute more than once. Each attempt writes a separate object, so lifecycle
+cleanup is needed for orphaned objects as well as incomplete uploads.
