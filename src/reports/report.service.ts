@@ -10,6 +10,8 @@ import { PaymentStatus as SqlPaymentStatus } from "../payments/payment.types";
 import { PaymentRefund, PaymentCommission } from "../payments/payment-admin.model";
 import { Op } from "sequelize";
 
+const PAYMENT_BOOKING_BATCH_SIZE = 500;
+
 async function bookingTotals(match: Record<string, unknown>) {
   const [row] = await Booking.aggregate<{ revenue: number; confirmed: number; openHolds: number }>([
     { $match: match },
@@ -100,13 +102,57 @@ export const organizationReport = async (organizationId: string) => {
     throw new Error("Invalid organization ID");
   }
   const orgId = new Types.ObjectId(organizationId);
-  const [events, publishedEvents, bookings, totals, bookingIds] = await Promise.all([
+  const [events, publishedEvents, bookings, totals, financials] = await Promise.all([
     Event.countDocuments({ organizationId: orgId }),
     Event.countDocuments({ organizationId: orgId, status: EventStatus.PUBLISHED }),
     Booking.countDocuments({ organizationId: orgId }),
     bookingTotals({ organizationId: orgId }),
-    Booking.distinct("_id", { organizationId: orgId }).then((ids) => ids.map((id) => String(id))),
+    organizationPaymentTotals(orgId),
   ]);
-  const financials = await paymentTotals(bookingIds);
   return { organizationId, events, publishedEvents, bookings, ...totals, ...financials };
 };
+
+async function organizationPaymentTotals(organizationId: Types.ObjectId) {
+  const cursor = Booking.find({ organizationId }).select("_id").lean().cursor({
+    batchSize: PAYMENT_BOOKING_BATCH_SIZE,
+  });
+  let bookingIds: string[] = [];
+  let paymentCount = 0;
+  let successfulPayments = 0;
+  let refunds = 0;
+  let grossRevenue = 0;
+  let refundAmount = 0;
+  let commissionRevenue = 0;
+
+  const collectBatch = async () => {
+    if (bookingIds.length === 0) return;
+    const totals = await paymentTotals(bookingIds);
+    paymentCount += totals.paymentCount;
+    successfulPayments += totals.successfulPayments;
+    refunds += totals.refunds;
+    grossRevenue += totals.grossRevenue;
+    refundAmount += totals.refundAmount;
+    commissionRevenue += totals.commissionRevenue;
+    bookingIds = [];
+  };
+
+  try {
+    for await (const booking of cursor) {
+      bookingIds.push(booking._id.toString());
+      if (bookingIds.length === PAYMENT_BOOKING_BATCH_SIZE) await collectBatch();
+    }
+    await collectBatch();
+  } finally {
+    await cursor.close();
+  }
+
+  return {
+    paymentCount,
+    successfulPayments,
+    refunds,
+    grossRevenue,
+    refundAmount,
+    revenue: Math.max(0, grossRevenue - refundAmount),
+    commissionRevenue,
+  };
+}

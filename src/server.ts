@@ -6,6 +6,7 @@ import { connectMySQL } from "./config/mysql";
 import { verifySmtpConnection } from "./modules/services/email.service";
 import { reconcilePendingPayments } from "./payments/payment.controller";
 import { startReportRunner } from "./reports/report-runner";
+import { startEventLoopMonitor } from "./observability/event-loop-monitor";
 import mongoose from "mongoose";
 import sequelize from "./config/mysql";
 
@@ -14,6 +15,7 @@ const startServer = async (): Promise<void> => {
   await connectMySQL();
   await verifySmtpConnection();
   const stopReportRunner = await startReportRunner();
+  const stopEventLoopMonitor = startEventLoopMonitor();
 
   app.get("/", (req, res) => {
     res.send("EventHub Node Backend is running...");
@@ -37,6 +39,7 @@ const startServer = async (): Promise<void> => {
     if (stopping) return;
     stopping = true;
     clearInterval(maintenanceTimer);
+    stopEventLoopMonitor();
     void (async () => {
       try {
         await Promise.all([

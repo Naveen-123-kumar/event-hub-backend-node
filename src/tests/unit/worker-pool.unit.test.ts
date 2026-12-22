@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { threadId } from "node:worker_threads";
 import { WorkerPool } from "../../workers/worker-pool";
 
-type Input = { action?: string; value?: number; delay?: number };
+type Input = { action?: string; value?: number; delay?: number; duration?: number };
 type Output = { value: number; threadId: number };
 const script = join(process.cwd(), "src", "tests", "fixtures", "worker-pool-fixture.cjs");
 
@@ -30,6 +31,21 @@ describe("bounded worker pool", () => {
       assert.equal((await pool.run({ value: 5 })).value, 10);
       await assert.rejects(pool.run({ action: "hang" }), /timed out/);
       assert.equal((await pool.run({ value: 6 })).value, 12);
+    } finally {
+      await pool.close();
+    }
+  });
+
+  it("keeps the main event loop responsive during CPU-bound worker work", async () => {
+    const pool = new WorkerPool<Input, Output>(script, { maxWorkers: 1, timeoutMs: 5_000 });
+    const startedAt = performance.now();
+    try {
+      const task = pool.run({ action: "cpu", duration: 2_000 });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const timerDelayMs = performance.now() - startedAt;
+      assert.ok(timerDelayMs < 1_500, `Main event loop timer delayed ${timerDelayMs.toFixed(0)}ms`);
+      const result = await task;
+      assert.notEqual(result.threadId, threadId);
     } finally {
       await pool.close();
     }

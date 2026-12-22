@@ -102,3 +102,33 @@ and are not point-in-time snapshots: concurrent changes can affect totals.
 MongoDB job leases allow retries and recovery after process failure, but work may
 execute more than once. Each attempt writes a separate object, so lifecycle
 cleanup is needed for orphaned objects as well as incomplete uploads.
+
+## Node.js concurrency boundaries
+
+Keep network and database work asynchronous: HTTP handling, MongoDB and MySQL
+queries, S3 transfers, and email delivery should use their asynchronous clients
+and should not be wrapped in CPU workers merely because they take time. Database
+aggregations execute on the database server. Organization report payment lookup
+streams MongoDB booking IDs and submits them to payment queries in batches of
+500, rather than materializing an unbounded ID array in the API process.
+
+Use the bounded Worker Thread pool for report work that can consume CPU on the
+Node.js thread, notably PDF rendering and large CSV parsing/validation. Report
+jobs also perform asynchronous database and object-storage I/O inside those
+workers to keep the request event loop independent from long report tasks. The
+worker count is capped at two; MongoDB-backed durable jobs provide the queue and
+the runner submits no more work than the worker limit.
+
+Password hashing and comparison use asynchronous bcrypt APIs, which use native
+work outside the JavaScript event loop (typically through libuv's thread pool).
+Do not replace them with synchronous bcrypt APIs. Tune `UV_THREADPOOL_SIZE` only
+after measuring contention between native tasks and application workloads.
+Small synchronous operations such as hashing short idempotency inputs do not
+currently warrant separate workers.
+
+The backend periodically logs event-loop utilization and p50/p95/maximum delay
+samples. Worker-pool tests include a CPU-bound task to check that main-thread
+timers continue to run while worker work is active. These checks are not a
+production-scale performance benchmark; use synthetic, representative data to
+measure throughput, memory, and event-loop delay before changing worker or
+libuv concurrency limits.
